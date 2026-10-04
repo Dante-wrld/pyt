@@ -47,6 +47,7 @@ from collections.abc import Sequence
 
 from .agent_capital import CapitalBook
 from .agents import AgentRole
+from .entry_context import VenueLookup, context_path, lookups_enabled, record_entry
 from .hunter_shadow_strategy import (
     ShadowRecoveryPolicy,
     paper_min_token_age_minutes,
@@ -187,6 +188,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         policy.stagnation_window_seconds,
         max_open,
     )
+    venue_lookup = VenueLookup() if lookups_enabled() else None
     while True:
         try:
             result = asyncio.run(
@@ -204,6 +206,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                     rug_loss_pct=paper_rug_loss_pct(),
                     young_buy_minutes=paper_young_buy_minutes(),
                     young_rebuy_after_minutes=paper_young_rebuy_after_minutes(),
+                    venue_lookup=venue_lookup,
                 )
             )
             for review in result["exits"]:
@@ -216,11 +219,14 @@ def main(argv: Sequence[str] | None = None) -> None:
                     )
             if result["entry"]:
                 entry = result["entry"]
+                if venue_lookup is not None:
+                    record_entry(context_path(), MOMENTUM_TAKE_AGENT_ID, entry)
                 LOGGER.info(
-                    "MOMENTUM-TAKE BUY %s %s @ %s%s",
+                    "MOMENTUM-TAKE BUY %s %s @ %s (venue %s)%s",
                     entry["symbol"],
                     entry["decision"],
                     entry["price"],
+                    entry.get("venue"),
                     " (live would skip)" if entry["live_blocked"] else "",
                 )
         except (ValueError, OSError, RuntimeError) as exc:

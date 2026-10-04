@@ -38,6 +38,7 @@ from typing import Any
 
 from .agent_capital import CapitalBook
 from .agents import AgentRole
+from .entry_context import pick_preferring_graduated
 from .hunter_shadow_strategy import (
     ShadowRecoveryPolicy,
     assess_entry,
@@ -192,12 +193,16 @@ async def wide_fresh_cycle(
     young_buy_minutes: float = 0.0,
     young_rebuy_after_minutes: float = 120.0,
     refresh_entry_price: Callable[[str], Awaitable[float | None]] | None = None,
+    venue_lookup: Callable[[str], Awaitable[str | None]] | None = None,
 ) -> dict[str, Any]:
     """Same as wide_shadow.wide_cycle, plus the fresh-setup re-entry gate on
     top of the shared re-entry rule. `agent_id` lets another paper book
     (momentum-take-v1) reuse it under its own name. `refresh_entry_price`,
     when given, replaces the board's (up to 30 s old) price for the bought
-    candidate with a fresher one; None or a bad price keeps the board price."""
+    candidate with a fresher one; None or a bad price keeps the board price.
+    `venue_lookup`, when given, looks up the venue (pump.fun curve or a
+    graduated pool) of the three best-scoring ready candidates, buys a graduated
+    one in preference to one still on the curve, and records the venue."""
     from .live_trial_runner import live_entry_gate
     from .strategy_profile import StrategyProfile
 
@@ -291,8 +296,15 @@ async def wide_fresh_cycle(
                             else "; ".join(gated["reasons"]))
             ready.append((candidate, live_blocked))
         if ready:
-            pick, live_blocked = max(
-                ready, key=lambda item: float(item[0].get("signal_score") or 0))
+            ready.sort(key=lambda item: -float(item[0].get("signal_score") or 0))
+            venues: dict[str, str | None] = {}
+            if venue_lookup is not None:
+                for candidate, _ in ready[:3]:
+                    venues[str(candidate["mint"])] = await venue_lookup(
+                        str(candidate["mint"]))
+                pick, live_blocked = pick_preferring_graduated(ready[:3], venues)
+            else:
+                pick, live_blocked = ready[0]
             entry_price = float(pick["price"])
             if refresh_entry_price is not None:
                 try:
@@ -317,7 +329,9 @@ async def wide_fresh_cycle(
             )
             entry = {"mint": pick["mint"], "symbol": pick.get("symbol"),
                      "decision": pick.get("decision"), "price": entry_price,
-                     "board_price": pick["price"], "live_blocked": live_blocked}
+                     "board_price": pick["price"], "live_blocked": live_blocked,
+                     "venue": venues.get(str(pick["mint"])),
+                     "pair_created_at_ms": pick.get("pair_created_at_ms")}
     return {"agent_id": agent_id, "mode": "shadow", "live_execution": False,
             "exits": exits, "entry": entry, "daily_realized_pnl_usd": daily,
             "at": datetime.fromtimestamp(at, UTC).isoformat()}

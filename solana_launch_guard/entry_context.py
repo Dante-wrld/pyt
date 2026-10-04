@@ -1,0 +1,171 @@
+"""Where a paper entry was bought: on pump.fun's bonding curve, or graduated.
+
+A pump.fun token trades on its bonding curve ("pumpfun" on DEX Screener) until
+it graduates to a PumpSwap or Raydium pool, and the two behave differently
+(the new pool, the selling that follows). DEX Screener's pair `dexId` says
+which stage a token is in, but nothing stored it, and a pair's age is not always
+the token's age: for some tokens it is when the pool was created. So each paper
+entry now looks up the venue and writes a line to launch_guard_entry_context.jsonl
+with the venue, the pair age and how long our launch feed had already seen the
+token, to split results by stage after enough trades.
+
+`VenueLookup` is also used to prefer graduated tokens when several are ready.
+Lookups are cached for a minute, never raise, and a failed lookup is "unknown"
+(ranked between graduated and still-on-the-curve), so an outage cannot block
+an entry.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import sqlite3
+import time
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .fast_prices import _env_float
+
+LOGGER = logging.getLogger("solana_launch_guard.entry_context")
+
+DEFAULT_CONTEXT_PATH = "launch_guard_entry_context.jsonl"
+DEXSCREENER_BATCH_URL = "https://api.dexscreener.com/tokens/v1/solana/"
+CURVE_VENUES = frozenset({"pumpfun"})
+
+
+def is_graduated(venue: str | None) -> bool | None:
+    """True once the token trades on a pool, False on the bonding curve,
+    None when the venue is unknown."""
+    if not venue:
+        return None
+    return venue.lower() not in CURVE_VENUES
+
+
+def venue_rank(venue: str | None) -> int:
+    """2 graduated, 1 unknown, 0 still on the bonding curve."""
+    graduated = is_graduated(venue)
+    return 1 if graduated is None else (2 if graduated else 0)
+
+
+def pick_preferring_graduated(
+    ready: list[tuple[dict[str, Any], str | None]],
+    venues: dict[str, str | None],
+) -> tuple[dict[str, Any], str | None]:
+    """Highest-ranked venue first, then the highest signal score."""
+    return max(ready, key=lambda item: (
+        venue_rank(venues.get(str(item[0].get("mint")))),
+        float(item[0].get("signal_score") or 0)))
+
+
+class VenueLookup:
+    """dexId of a mint's deepest DEX Screener pair, cached for a minute."""
+
+    def __init__(self, fetcher: Callable[[str], Any] | None = None,
+                 ttl_seconds: float = 60.0) -> None:
+        self._fetch = fetcher or self._http_fetch
+        self._ttl = ttl_seconds
+        self._cache: dict[str, tuple[float, str | None]] = {}
+
+    @staticmethod
+    def _http_fetch(mint: str) -> Any:
+        import ssl
+        import urllib.request
+
+        import certifi
+
+        request = urllib.request.Request(
+            DEXSCREENER_BATCH_URL + mint,
+            headers={"Accept": "application/json", "User-Agent": "launch-guard-venue"})
+        context = ssl.create_default_context(cafile=certifi.where())
+        with urllib.request.urlopen(request, timeout=8, context=context) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    @staticmethod
+    def venue_from(payload: Any, mint: str) -> str | None:
+        best, best_liquidity = None, -1.0
+        for pair in payload if isinstance(payload, list) else []:
+            if not isinstance(pair, dict) or pair.get("chainId") != "solana":
+                continue
+            if (pair.get("baseToken") or {}).get("address") != mint:
+                continue
+            try:
+                liquidity = float((pair.get("liquidity") or {}).get("usd") or 0.0)
+            except (TypeError, ValueError):
+                liquidity = 0.0
+            if liquidity > best_liquidity and pair.get("dexId"):
+                best, best_liquidity = str(pair["dexId"]), liquidity
+        return best
+
+    async def __call__(self, mint: str) -> str | None:
+        now = time.time()
+        cached = self._cache.get(mint)
+        if cached is not None and now - cached[0] < self._ttl:
+            return cached[1]
+        try:
+            payload = await asyncio.to_thread(self._fetch, mint)
+            venue = self.venue_from(payload, mint)
+        except Exception as exc:  # noqa: BLE001 - unknown venue, never a blocker
+            LOGGER.warning("venue lookup failed for %s: %s", mint[:8], exc)
+            venue = None
+        self._cache[mint] = (now, venue)
+        return venue
+
+
+def first_seen_minutes(db_path: str | Path, mint: str, now: float) -> float | None:
+    """Minutes since our launch feed first logged a decision for this mint."""
+    try:
+        connection = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro",
+                                     uri=True, timeout=5)
+        try:
+            row = connection.execute(
+                "SELECT MIN(decided_at) FROM decisions WHERE mint = ?", (mint,)
+            ).fetchone()
+        finally:
+            connection.close()
+        if not row or not row[0]:
+            return None
+        return (now - datetime.fromisoformat(row[0]).timestamp()) / 60
+    except (sqlite3.Error, OSError, ValueError):
+        return None
+
+
+def record_entry(
+    path: str | Path, agent_id: str, entry: dict[str, Any], *,
+    db_path: str | Path = "launch_guard.db", now: float | None = None,
+) -> dict[str, Any]:
+    """Append one line describing this entry and return it."""
+    at = time.time() if now is None else now
+    created = entry.get("pair_created_at_ms")
+    pair_age = ((at * 1000 - float(created)) / 60_000
+                if isinstance(created, (int, float)) and created > 0 else None)
+    venue = entry.get("venue")
+    line = {
+        "at": datetime.fromtimestamp(at).astimezone().isoformat(timespec="seconds"),
+        "agent": agent_id, "mint": entry.get("mint"), "symbol": entry.get("symbol"),
+        "decision": entry.get("decision"), "price": entry.get("price"),
+        "board_price": entry.get("board_price"), "venue": venue,
+        "graduated": is_graduated(venue),
+        "pair_age_min": None if pair_age is None else round(pair_age, 1),
+        "first_seen_min": (lambda v: None if v is None else round(v, 1))(
+            first_seen_minutes(db_path, str(entry.get("mint")), at)),
+    }
+    try:
+        with Path(path).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(line) + "\n")
+    except OSError as exc:
+        LOGGER.warning("entry context not written: %s", exc)
+    return line
+
+
+def context_path() -> str:
+    import os
+
+    return os.getenv("ENTRY_CONTEXT_PATH", DEFAULT_CONTEXT_PATH)
+
+
+def lookups_enabled() -> bool:
+    """ENTRY_VENUE_LOOKUP (default on): 0 turns the lookups and the graduated
+    preference off."""
+    return _env_float("ENTRY_VENUE_LOOKUP", 1.0) > 0

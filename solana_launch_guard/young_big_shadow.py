@@ -50,6 +50,7 @@ from typing import Any
 
 from .agent_capital import CapitalBook
 from .agents import AgentRole
+from .entry_context import VenueLookup, context_path, lookups_enabled, record_entry
 from .fast_prices import BatchFetcher, parse_rows
 from .hunter_shadow_strategy import (
     ShadowRecoveryPolicy,
@@ -201,6 +202,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     max_age = young_big_max_token_age_minutes()
     order_usd = paper_order_usd()
     jupiter = JupiterQuotes()
+    venue_lookup = VenueLookup() if lookups_enabled() else None
     fast_interval = max(args.fast_interval, 3.0)
     decisions = momentum_take_decisions()
     max_open = int(_env_float("YOUNG_BIG_MAX_OPEN_POSITIONS", 4))
@@ -229,6 +231,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 young_rebuy_after_minutes=paper_young_rebuy_after_minutes(),
                 fetch_quotes=jupiter.quotes,
                 refresh_entry_price=jupiter.entry_price,
+                venue_lookup=venue_lookup,
             ))
             for review in result["exits"]:
                 if "fill" in review:
@@ -236,8 +239,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                                 review["state"], review["reasons"][-1])
             if result["entry"]:
                 entry = result["entry"]
-                LOGGER.info("YOUNG-BIG BUY %s %s @ %s (board %s)%s", entry["symbol"],
-                            entry["decision"], entry["price"], entry["board_price"],
+                if venue_lookup is not None:
+                    record_entry(context_path(), YOUNG_BIG_AGENT_ID, entry)
+                LOGGER.info("YOUNG-BIG BUY %s %s @ %s (board %s, venue %s)%s",
+                            entry["symbol"], entry["decision"], entry["price"],
+                            entry["board_price"], entry.get("venue"),
                             " (live would skip)" if entry["live_blocked"] else "")
         except (ValueError, OSError, RuntimeError) as exc:
             LOGGER.warning("young-big cycle skipped: %s", exc)
