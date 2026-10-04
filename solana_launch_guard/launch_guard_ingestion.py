@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .core import Launch
+from .graduation_log import GraduationLogger, classify, enabled as graduation_log_enabled
 from .intelligence import IntelligenceResult
 from .launch_guard_state import LaunchGuardState
 from .market import MarketQuote
@@ -26,6 +27,7 @@ class LaunchIngestionMixin(LaunchGuardState):
     async def run_launch_feed(self) -> None:
         backoff_seconds = 1
         tls_context = ssl.create_default_context(cafile=certifi.where())
+        graduations = GraduationLogger() if graduation_log_enabled() else None
         while True:
             try:
                 LOGGER.info("Connecting to the new-token feed")
@@ -41,6 +43,12 @@ class LaunchIngestionMixin(LaunchGuardState):
                         json.dumps({"method": "subscribeNewToken"})
                     )
                     LOGGER.info("Subscribed to new token creations")
+                    if graduations is not None:
+                        # Same socket: PumpPortal asks for one connection.
+                        await websocket.send(
+                            json.dumps({"method": "subscribeMigration"})
+                        )
+                        LOGGER.info("Subscribed to token migrations (logging only)")
                     backoff_seconds = 1
 
                     async for raw_message in websocket:
@@ -51,8 +59,10 @@ class LaunchIngestionMixin(LaunchGuardState):
                             continue
                         if not isinstance(payload, dict):
                             continue
-                        if str(payload.get("txType") or "").lower() == "create":
+                        if classify(payload) == "create":
                             await self.handle_launch(payload)
+                        elif graduations is not None:
+                            graduations.handle(payload)
 
             except asyncio.CancelledError:
                 raise
