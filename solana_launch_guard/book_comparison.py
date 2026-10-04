@@ -167,7 +167,7 @@ def _decision_is(kind: str) -> Callable[[dict[str, Any]], bool]:
 def load_books(
     *, swing_book: Path, trend_directory: Path, hunter_book: Path | None,
     wide_book: Path | None = None, wide_fresh_book: Path | None = None,
-    momentum_take_book: Path | None = None,
+    momentum_take_book: Path | None = None, young_big_book: Path | None = None,
 ) -> list[BookResult]:
     """Every paper book that exists, most comparable first."""
     books: list[BookResult] = []
@@ -201,6 +201,13 @@ def load_books(
             name="momentum-take-v1", prefix="momentum-take",
             overall_description="MOMENTUM BUY, wide-v1 entries; sell all at "
             "+4%, 30-minute stagnation exit"))
+    if young_big_book is not None:
+        payload = _load(young_big_book)
+        books.extend(wide_slices(
+            payload.get("agents", {}).get("young-big-v1") if payload else None,
+            name="young-big-v1", prefix="young-big",
+            overall_description="MOMENTUM BUY on tokens under 30 min old; sell "
+            "all at +15%, -10% stop, 10-minute hold (momentum-take-v1's control)"))
     if hunter_book is not None:
         payload = _load(hunter_book)
         books.append(score_account(

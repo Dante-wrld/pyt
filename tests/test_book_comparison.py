@@ -112,6 +112,7 @@ def test_command_reads_every_book_and_tolerates_missing_ones(tmp_path, capsys):
                "--wide-book", str(tmp_path / "missing.json"),
                "--wide-fresh-book", str(tmp_path / "missing.json"),
                "--momentum-take-book", str(tmp_path / "missing.json"),
+               "--young-big-book", str(tmp_path / "missing.json"),
                "--hunter-book", str(tmp_path / "missing.json")])
     out = capsys.readouterr().out
     assert "swing-v1" in out and "trend:managed" in out

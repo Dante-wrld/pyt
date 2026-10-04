@@ -49,6 +49,7 @@ from .hunter_shadow_strategy import (
     paper_young_buy_minutes,
     paper_young_rebuy_after_minutes,
     reentry_block_reason,
+    too_old_reason,
     too_young_reason,
 )
 from .live_trial_ledger import principal_sale_fraction
@@ -185,6 +186,7 @@ async def wide_fresh_cycle(
     now: float | None = None,
     agent_id: str = WIDE_FRESH_AGENT_ID,
     min_token_age_minutes: float = 0.0,
+    max_token_age_minutes: float = 0.0,
     rug_block_hours: float = 0.0,
     rug_loss_pct: float = 30.0,
     young_buy_minutes: float = 0.0,
@@ -263,6 +265,8 @@ async def wide_fresh_cycle(
             if mint in held or decision not in decisions:
                 continue
             if too_young_reason(candidate, at, min_token_age_minutes) is not None:
+                continue
+            if too_old_reason(candidate, at, max_token_age_minutes) is not None:
                 continue
             if chase_block_reason(candidate, at) is not None:
                 continue

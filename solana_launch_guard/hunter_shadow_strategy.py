@@ -136,6 +136,24 @@ def too_young_reason(
     return None
 
 
+def too_old_reason(
+    candidate: dict[str, Any], now: float, max_age_minutes: float
+) -> str | None:
+    """Why this candidate is too old for a young-only paper book, or None
+    (max_age_minutes <= 0 is off). An unknown age is blocked once the cap is
+    on: it can't be shown to be young enough."""
+    if max_age_minutes <= 0:
+        return None
+    created = _number(candidate.get("pair_created_at_ms"))
+    if created <= 0:
+        return "token age is unknown and a maximum token age is set"
+    age_minutes = (now * 1000 - created) / 60_000
+    if age_minutes >= max_age_minutes:
+        return (f"token is {age_minutes:.0f} min old, at or above the "
+                f"{max_age_minutes:g} min maximum")
+    return None
+
+
 def chase_block_reason(candidate: dict[str, Any], now: float) -> str | None:
     """Why a paper buy of a young token that has just run up is refused, or
     None. PAPER_CHASE_MAX_M5_PCT (default 0 = off): skip a token whose price

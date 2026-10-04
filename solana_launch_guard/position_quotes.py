@@ -1,6 +1,6 @@
 """Shared price lookup for the paper books' held tokens.
 
-wide-v1, wide-fresh-v1, momentum-take-v1 and swing-v1 each priced any held
+wide-v1, wide-fresh-v1, momentum-take-v1, young-big-v1 and swing-v1 each priced any held
 token the board no longer covers with their own DexScreener request, every
 cycle, from the same IP. Several books holding the same tokens meant several
 identical requests, and with no retry a single 429 left that cycle's exits
@@ -38,6 +38,7 @@ BOOKS = (
     ("WIDE_BOOK_PATH", "launch_guard_wide_capital.json"),
     ("WIDE_FRESH_BOOK_PATH", "launch_guard_wide_fresh_capital.json"),
     ("MOMENTUM_TAKE_BOOK_PATH", "launch_guard_momentum_take_capital.json"),
+    ("YOUNG_BIG_BOOK_PATH", "launch_guard_young_big_capital.json"),
     ("SWING_BOOK_PATH", "launch_guard_swing_capital.json"),
 )
 

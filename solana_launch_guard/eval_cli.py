@@ -298,6 +298,9 @@ def _parser() -> argparse.ArgumentParser:
         "--momentum-take-book", default=os.getenv(
             "MOMENTUM_TAKE_BOOK_PATH", "launch_guard_momentum_take_capital.json"))
     books.add_argument(
+        "--young-big-book", default=os.getenv(
+            "YOUNG_BIG_BOOK_PATH", "launch_guard_young_big_capital.json"))
+    books.add_argument(
         "--hunter-book", default=os.getenv("AGENT_CAPITAL_PATH",
                                            "launch_guard_agent_capital.json"),
         help="the main paper hunter's book ('' to leave it out)")
@@ -890,6 +893,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                 Path(args.wide_fresh_book) if args.wide_fresh_book else None),
             momentum_take_book=(
                 Path(args.momentum_take_book) if args.momentum_take_book else None),
+            young_big_book=(
+                Path(args.young_big_book) if args.young_big_book else None),
         )
         print(json.dumps({"books": [b.as_dict() for b in results],
                           "verdict": verdict(results)}, indent=2)
