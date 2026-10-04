@@ -13,6 +13,9 @@ from solana_launch_guard.hunter_shadow_strategy import (
 )
 from solana_launch_guard.wide_fresh_shadow import wide_fresh_cycle
 from solana_launch_guard.young_big_shadow import (
+    JupiterQuotes,
+    held_board_rows,
+    without_mints,
     YOUNG_BIG_AGENT_ID,
     YoungBigCapitalBook,
     young_big_max_token_age_minutes,
@@ -156,3 +159,98 @@ def test_the_book_is_in_the_shared_quote_refresher_and_the_comparison(tmp_path):
         swing_book=tmp_path / "s.json", trend_directory=tmp_path / "t",
         hunter_book=None, young_big_book=tmp_path / "yb.json")
     assert any(r.name == "young-big-v1" for r in books)
+
+
+# --- fast Jupiter pricing ------------------------------------------------------
+
+class _FakeFetcher:
+    def __init__(self, payload=None, error=None):
+        self.payload, self.error, self.calls = payload, error, []
+
+    def fetch(self, mints):
+        self.calls.append(list(mints))
+        if self.error:
+            raise self.error
+        return self.payload
+
+
+def _board_row(mint, price=1.0, liquidity=40000):
+    return {"mint": mint, "price": price, "price_currency": "USD",
+            "liquidity_usd": liquidity, "buys_m5": 30, "sells_m5": 10}
+
+
+def test_held_board_rows_and_without_mints():
+    snap = {"candidates": [_board_row("A"), _board_row("B")],
+            "tracked_candidates": [_board_row("A", 2.0), _board_row("C")],
+            "generated_at": 1}
+    rows = held_board_rows(snap, ["A", "C", "NOPE"])
+    assert set(rows) == {"A", "C"} and rows["A"]["price"] == 1.0  # candidates win
+    stripped = without_mints(snap, ["A"])
+    assert [r["mint"] for r in stripped["candidates"]] == ["B"]
+    assert [r["mint"] for r in stripped["tracked_candidates"]] == ["C"]
+    assert stripped["generated_at"] == 1 and len(snap["candidates"]) == 2  # input intact
+
+
+def test_jupiter_quotes_use_its_price_and_the_board_liquidity():
+    jq = JupiterQuotes(_FakeFetcher({"A": {"usdPrice": 1.07}}))
+    jq.board_rows = {"A": _board_row("A", 1.0, 40000), "B": _board_row("B", 5.0)}
+    out = asyncio.run(jq.quotes(["A", "B", "C"]))
+    assert out["A"]["price"] == 1.07 and out["A"]["liquidity_usd"] == 40000
+    assert out["A"]["buys_m5"] == 30 and out["A"]["price_currency"] == "USD"
+    assert out["B"]["price"] == 5.0          # Jupiter has no price: the board row
+    assert "C" not in out                    # nothing known at all
+
+
+def test_jupiter_failure_falls_back_to_the_board_quote():
+    jq = JupiterQuotes(_FakeFetcher(error=OSError("429")))
+    jq.board_rows = {"A": _board_row("A", 1.0)}
+    out = asyncio.run(jq.quotes(["A"]))
+    assert out["A"]["price"] == 1.0
+    assert asyncio.run(jq.entry_price("A")) is None
+
+
+def test_the_entry_uses_the_fresh_price_and_keeps_the_board_price_for_the_log(book):
+    async def fetch(mints):
+        return {}
+
+    async def fresh(mint):
+        return 1.04
+
+    result = asyncio.run(wide_fresh_cycle(
+        book, _snapshot([_row(12)]), policy=young_big_policy(),
+        decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=YOUNG_BIG_AGENT_ID,
+        order_usd=10.0, max_token_age_minutes=30, refresh_entry_price=fresh))
+    assert result["entry"]["price"] == 1.04 and result["entry"]["board_price"] == 1.0
+    held = book.load()["agents"][YOUNG_BIG_AGENT_ID]["positions"]["M" * 44]
+    assert held["entry_price"] == 1.04
+
+
+def test_a_bad_fresh_entry_price_keeps_the_board_price(book):
+    async def fetch(mints):
+        return {}
+
+    for bad in (None, 0.0, float("nan"), -1.0):
+        async def fresh(mint, bad=bad):
+            return bad
+
+        b = YoungBigCapitalBook(book.path.with_name(f"b{abs(hash(str(bad)))}.json"))
+        b.initialize(40)
+        result = asyncio.run(wide_fresh_cycle(
+            b, _snapshot([_row(12)]), policy=young_big_policy(),
+            decisions=("MOMENTUM BUY",), fetch_quotes=fetch,
+            agent_id=YOUNG_BIG_AGENT_ID, order_usd=10.0, max_token_age_minutes=30,
+            refresh_entry_price=fresh))
+        assert result["entry"]["price"] == 1.0
+
+
+def test_a_held_position_exits_on_the_jupiter_price_not_the_stale_board_price(book):
+    assert _cycle(book, [_row(12)])["entry"] is not None
+    jq = JupiterQuotes(_FakeFetcher({"M" * 44: {"usdPrice": 1.2}}))
+    snap = _snapshot([_row(12, price=1.0, peak_price=1.0)])      # board still says +0%
+    jq.board_rows.update(held_board_rows(snap, ["M" * 44]))
+    result = asyncio.run(wide_fresh_cycle(
+        book, without_mints(snap, ["M" * 44]), policy=young_big_policy(),
+        decisions=("MOMENTUM BUY",), fetch_quotes=jq.quotes,
+        agent_id=YOUNG_BIG_AGENT_ID, order_usd=10.0, max_token_age_minutes=30))
+    assert any("fill" in e for e in result["exits"])              # +20% >= the 15% take
+    assert book.load()["agents"][YOUNG_BIG_AGENT_ID]["completed_trades"]

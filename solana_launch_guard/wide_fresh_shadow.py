@@ -32,7 +32,7 @@ import logging
 import math
 import os
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -191,10 +191,13 @@ async def wide_fresh_cycle(
     rug_loss_pct: float = 30.0,
     young_buy_minutes: float = 0.0,
     young_rebuy_after_minutes: float = 120.0,
+    refresh_entry_price: Callable[[str], Awaitable[float | None]] | None = None,
 ) -> dict[str, Any]:
     """Same as wide_shadow.wide_cycle, plus the fresh-setup re-entry gate on
     top of the shared re-entry rule. `agent_id` lets another paper book
-    (momentum-take-v1) reuse it under its own name."""
+    (momentum-take-v1) reuse it under its own name. `refresh_entry_price`,
+    when given, replaces the board's (up to 30 s old) price for the bought
+    candidate with a fresher one; None or a bad price keeps the board price."""
     from .live_trial_runner import live_entry_gate
     from .strategy_profile import StrategyProfile
 
@@ -290,10 +293,19 @@ async def wide_fresh_cycle(
         if ready:
             pick, live_blocked = max(
                 ready, key=lambda item: float(item[0].get("signal_score") or 0))
+            entry_price = float(pick["price"])
+            if refresh_entry_price is not None:
+                try:
+                    fresher = await refresh_entry_price(pick["mint"])
+                except Exception as exc:  # noqa: BLE001 - keep the board price
+                    LOGGER.warning("wide-fresh: entry price refresh failed: %s", exc)
+                    fresher = None
+                if fresher is not None and math.isfinite(fresher) and fresher > 0:
+                    entry_price = fresher
             book.reserve_shadow_buy(
                 agent_id=agent_id, mint=pick["mint"],
                 symbol=str(pick.get("symbol") or pick["mint"][:6]),
-                amount_usd=order_usd, entry_price=float(pick["price"]),
+                amount_usd=order_usd, entry_price=entry_price,
                 price_currency=str(pick.get("price_currency") or "UNKNOWN"),
                 entry_liquidity_usd=float(pick.get("liquidity_usd") or 0),
                 max_open_positions=max_open_positions,
@@ -304,8 +316,8 @@ async def wide_fresh_cycle(
                 live_blocked=live_blocked,
             )
             entry = {"mint": pick["mint"], "symbol": pick.get("symbol"),
-                     "decision": pick.get("decision"), "price": pick["price"],
-                     "live_blocked": live_blocked}
+                     "decision": pick.get("decision"), "price": entry_price,
+                     "board_price": pick["price"], "live_blocked": live_blocked}
     return {"agent_id": agent_id, "mode": "shadow", "live_execution": False,
             "exits": exits, "entry": entry, "daily_realized_pnl_usd": daily,
             "at": datetime.fromtimestamp(at, UTC).isoformat()}
