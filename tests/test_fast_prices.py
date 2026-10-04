@@ -12,7 +12,6 @@ from solana_launch_guard.fast_prices import (
     run_cycle,
     select_mints,
 )
-from solana_launch_guard.pool_pin import PoolPinner
 
 NOW = 1_800_000_000.0
 
@@ -21,11 +20,8 @@ def _cand(mint, age_minutes):
     return {"mint": mint, "pair_created_at_ms": (NOW - age_minutes * 60) * 1000}
 
 
-def _pair(mint, price, pair="P1", liq=50000, buys=10, sells=5):
-    return {"chainId": "solana", "baseToken": {"address": mint}, "pairAddress": pair,
-            "priceUsd": str(price), "liquidity": {"usd": liq}, "pairCreatedAt": 1,
-            "volume": {"m5": 1234.5}, "txns": {"m5": {"buys": buys, "sells": sells}},
-            "priceChange": {"m5": 3.2}}
+def _price(mint, price, block=111):
+    return {mint: {"usdPrice": price, "blockId": block, "decimals": 6}}
 
 
 def test_select_mints_keeps_young_unique_and_capped():
@@ -38,33 +34,26 @@ def test_select_mints_keeps_young_unique_and_capped():
     assert select_mints({}, [], NOW, max_age_minutes=60, cap=5) == []
 
 
-def test_parse_rows_fields_and_pool_pinning():
-    pinner = PoolPinner()
-    rows = parse_rows([_pair("A", 1.5)], ["A", "MISSING"], pinner, at=NOW, latency_ms=80)
-    assert set(rows) == {"A"}
-    row = rows["A"]
-    assert row[0] == NOW and row[1] == 80 and row[2] == "A" and row[3] == "P1"
-    assert row[4] == 1.5 and row[5] == 50000 and row[6] == 1234.5
-    assert row[7] == 10 and row[8] == 5 and row[9] == 3.2
-    # a thin side pool at another price does not replace the pinned deep pool
-    rows = parse_rows([_pair("A", 9.0, pair="SIDE", liq=100), _pair("A", 1.6)],
-                      ["A"], pinner, at=NOW + 5, latency_ms=80)
-    assert rows["A"][3] == "P1" and rows["A"][4] == 1.6
-    # nothing usable -> no row
-    assert parse_rows([{"chainId": "solana"}, "x", _pair("A", 0)], ["A"],
-                      PoolPinner(), at=NOW, latency_ms=1) == {}
-    assert parse_rows(None, ["A"], PoolPinner(), at=NOW, latency_ms=1) == {}
+def test_parse_rows_fields_and_unpriced_mints():
+    payload = {**_price("A", 1.5, 42), "NULLED": None, "BAD": {"usdPrice": "x"},
+               "ZERO": {"usdPrice": 0}, "NAN": {"usdPrice": float("nan")}}
+    rows = parse_rows(payload, ["A", "MISSING", "NULLED", "BAD", "ZERO", "NAN"],
+                      at=NOW, latency_ms=80)
+    assert rows == {"A": (NOW, 80, "A", 1.5, 42)}
+    assert parse_rows({"A": {"usdPrice": 2}}, ["A"], at=NOW, latency_ms=1)["A"][4] is None
+    assert parse_rows(None, ["A"], at=NOW, latency_ms=1) == {}
+    assert parse_rows([], ["A"], at=NOW, latency_ms=1) == {}
 
 
 def test_store_writes_changes_and_heartbeats_only(tmp_path):
     store = FastPriceStore(tmp_path / "fast.db")
-    row = lambda at, price: (at, 50.0, "A", "P1", price, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+    row = lambda at, price: (at, 50.0, "A", price, 7)
     assert store.add([row(NOW, 1.0)], 30) == 1
     assert store.add([row(NOW + 5, 1.0)], 30) == 0          # unchanged, within heartbeat
     assert store.add([row(NOW + 10, 1.1)], 30) == 1         # price changed
     assert store.add([row(NOW + 45, 1.1)], 30) == 1         # heartbeat elapsed
     count = sqlite3.connect(tmp_path / "fast.db").execute(
-        "select count(*) from fast_prices").fetchone()[0]
+        "select count(*) from jup_prices").fetchone()[0]
     assert count == 3
     assert store.prune(NOW + 20) == 2
     store.close()
@@ -82,16 +71,16 @@ class _Fetcher:
         return payload
 
 
-def test_run_cycle_batches_by_thirty_and_records_latency(tmp_path):
+def test_run_cycle_batches_by_fifty_and_records_latency(tmp_path):
     store = FastPriceStore(tmp_path / "fast.db")
-    mints = [f"M{i}" for i in range(35)]
-    fetcher = _Fetcher([[_pair(m, 1.0) for m in mints[:30]],
-                        [_pair(m, 1.0) for m in mints[30:]]])
+    mints = [f"M{i}" for i in range(55)]
+    fetcher = _Fetcher([{m: {"usdPrice": 1.0} for m in mints[:50]},
+                        {m: {"usdPrice": 1.0} for m in mints[50:]}])
     ticks = iter(range(100))
-    stored = run_cycle(store, fetcher, PoolPinner(), mints, heartbeat_seconds=30,
+    stored = run_cycle(store, fetcher, mints, heartbeat_seconds=30,
                        clock=lambda: float(next(ticks)))
-    assert stored == 35 and [len(c) for c in fetcher.calls] == [30, 5]
-    latency = store.db.execute("select distinct latency_ms from fast_prices").fetchall()
+    assert stored == 55 and [len(c) for c in fetcher.calls] == [50, 5]
+    latency = store.db.execute("select distinct latency_ms from jup_prices").fetchall()
     assert latency == [(1000.0,)]
 
 
@@ -99,7 +88,7 @@ def test_a_429_propagates_so_the_loop_can_back_off(tmp_path):
     store = FastPriceStore(tmp_path / "fast.db")
     err = urllib.error.HTTPError("u", 429, "Too Many Requests", {}, None)
     with pytest.raises(urllib.error.HTTPError):
-        run_cycle(store, _Fetcher([err]), PoolPinner(), ["A"], heartbeat_seconds=30)
+        run_cycle(store, _Fetcher([err]), ["A"], heartbeat_seconds=30)
 
 
 def test_next_interval_doubles_to_a_cap_and_resets():

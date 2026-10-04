@@ -1,26 +1,27 @@
 """Fast price recorder for fresh tokens (research data, paper only).
 
 The board's price history (launch_guard.db board_samples) is sampled about
-every 33 seconds. For very young tokens that is too coarse to tell whether a
-pullback or a stop could really be traded: a replay that bought a 10% pullback
+every 33 seconds, and that is DEX Screener's own refresh rate: polling its API
+every 2.5 s on a token trading thousands of times in 5 minutes changed the
+price once in 70 s (every 30.6 s). That is too coarse to tell whether a
+pullback or a stop could really be traded - a replay that bought a 10% pullback
 at the sample that crossed -10% showed +2.8% per trade, which fell to -0.07%
-when the entry was delayed by one sample. This process records the same tokens
-every few seconds so that question can be answered with entry-delay realism.
+with one sample of entry delay. Jupiter's free price API (lite-api.jup.ag
+price/v3) updates every ~5.3 s on the same token, so this process records
+that instead.
 
 Each cycle it picks the fresh mints (under FAST_PRICES_MAX_AGE_MINUTES old, from
 the recommendations snapshot, plus anything a paper book holds), prices them in
-batched DEX Screener requests with one long-lived client (pool pinning, so a
-token stays on one pool), and writes launch_guard_fast_prices.db:
+batched Jupiter requests and writes launch_guard_fast_prices.db:
 
-  fast_prices(at, latency_ms, mint, pair, price, liquidity_usd, volume_m5_usd,
-              buys_m5, sells_m5, price_change_m5_pct, pair_created_ms)
+  jup_prices(at, latency_ms, mint, price, block_id)
 
 A row is written when the price changes or FAST_PRICES_HEARTBEAT_SECONDS have
-passed since the last one for that mint, so the table also shows how often
-DEX Screener's own price really updates. Rows older than FAST_PRICES_KEEP_DAYS
-are pruned. It never trades, never touches the other databases, and backs off
-(doubling the interval, up to a minute) on a 429 so it cannot starve the other
-processes sharing the IP.
+passed since the last one for that mint. Rows older than FAST_PRICES_KEEP_DAYS
+are pruned. It never trades, never touches the other databases, makes no
+DEX Screener requests, and backs off (doubling the interval, up to a minute)
+on a 429. (The first version used DEX Screener; its few rows stay in the old
+fast_prices table.)
 """
 from __future__ import annotations
 
@@ -38,13 +39,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .pool_pin import PoolPinner
-
 LOGGER = logging.getLogger("solana_launch_guard.fast_prices")
 
 DEFAULT_DB_PATH = "launch_guard_fast_prices.db"
-DEXSCREENER_BATCH_URL = "https://api.dexscreener.com/tokens/v1/solana/"
-BATCH_SIZE = 30
+JUPITER_PRICE_URL = "https://lite-api.jup.ag/price/v3?ids="
+BATCH_SIZE = 50
 MAX_BACKOFF_SECONDS = 60.0
 
 
@@ -93,50 +92,26 @@ def select_mints(
 
 
 def parse_rows(
-    payload: Any, requested: Iterable[str], pinner: PoolPinner, *, at: float,
-    latency_ms: float,
+    payload: Any, requested: Iterable[str], *, at: float, latency_ms: float,
 ) -> dict[str, tuple[Any, ...]]:
-    """One row per requested mint that has a usable price on its pinned pool."""
-    found: dict[str, list[dict[str, Any]]] = {}
-    for pair in payload if isinstance(payload, list) else []:
-        if not isinstance(pair, dict) or pair.get("chainId") != "solana":
-            continue
-        mint = str((pair.get("baseToken") or {}).get("address") or "")
-        try:
-            price = float(pair.get("priceUsd") or 0.0)
-        except (TypeError, ValueError):
-            continue
-        if mint and price > 0:
-            found.setdefault(mint, []).append(pair)
-
-    def liquidity(pair: dict[str, Any]) -> float:
-        try:
-            return float((pair.get("liquidity") or {}).get("usd") or 0.0)
-        except (TypeError, ValueError):
-            return 0.0
-
-    def number(value: Any) -> float | None:
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return None
-
+    """One (at, latency_ms, mint, price, block_id) row per requested mint that
+    has a usable price; mints Jupiter does not price (yet) are left out."""
+    if not isinstance(payload, dict):
+        return {}
     rows: dict[str, tuple[Any, ...]] = {}
     for mint in requested:
-        chosen = pinner.choose(
-            mint, found.get(mint, []), pair_of=lambda p: str(p.get("pairAddress") or ""),
-            liquidity_of=liquidity)
-        if chosen is None:
+        entry = payload.get(mint)
+        if not isinstance(entry, dict):
             continue
-        txns = (chosen.get("txns") or {}).get("m5") or {}
-        rows[mint] = (
-            at, latency_ms, mint, str(chosen.get("pairAddress") or ""),
-            float(chosen["priceUsd"]), liquidity(chosen),
-            number((chosen.get("volume") or {}).get("m5")),
-            number(txns.get("buys")), number(txns.get("sells")),
-            number((chosen.get("priceChange") or {}).get("m5")),
-            number(chosen.get("pairCreatedAt")),
-        )
+        try:
+            price = float(entry.get("usdPrice") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(price) or price <= 0:
+            continue
+        block = entry.get("blockId")
+        rows[mint] = (at, latency_ms, mint, price,
+                      int(block) if isinstance(block, (int, float)) else None)
     return rows
 
 
@@ -145,32 +120,30 @@ class FastPriceStore:
         self.db = sqlite3.connect(str(path), timeout=30)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute(
-            "CREATE TABLE IF NOT EXISTS fast_prices (at REAL NOT NULL, "
-            "latency_ms REAL, mint TEXT NOT NULL, pair TEXT, price REAL NOT NULL, "
-            "liquidity_usd REAL, volume_m5_usd REAL, buys_m5 REAL, sells_m5 REAL, "
-            "price_change_m5_pct REAL, pair_created_ms REAL)")
+            "CREATE TABLE IF NOT EXISTS jup_prices (at REAL NOT NULL, "
+            "latency_ms REAL, mint TEXT NOT NULL, price REAL NOT NULL, "
+            "block_id INTEGER)")
         self.db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_fast_prices_mint ON fast_prices(mint, at)")
+            "CREATE INDEX IF NOT EXISTS idx_jup_prices_mint ON jup_prices(mint, at)")
         self.db.commit()
         self._last: dict[str, tuple[float, float]] = {}
 
     def due(self, row: Sequence[Any], heartbeat_seconds: float) -> bool:
-        at, mint, price = float(row[0]), str(row[2]), float(row[4])
+        at, mint, price = float(row[0]), str(row[2]), float(row[3])
         last = self._last.get(mint)
         return last is None or price != last[1] or at - last[0] >= heartbeat_seconds
 
     def add(self, rows: Iterable[Sequence[Any]], heartbeat_seconds: float) -> int:
         fresh = [r for r in rows if self.due(r, heartbeat_seconds)]
         if fresh:
-            self.db.executemany(
-                "INSERT INTO fast_prices VALUES (?,?,?,?,?,?,?,?,?,?,?)", fresh)
+            self.db.executemany("INSERT INTO jup_prices VALUES (?,?,?,?,?)", fresh)
             self.db.commit()
             for r in fresh:
-                self._last[str(r[2])] = (float(r[0]), float(r[4]))
+                self._last[str(r[2])] = (float(r[0]), float(r[3]))
         return len(fresh)
 
     def prune(self, older_than: float) -> int:
-        cursor = self.db.execute("DELETE FROM fast_prices WHERE at < ?", (older_than,))
+        cursor = self.db.execute("DELETE FROM jup_prices WHERE at < ?", (older_than,))
         self.db.commit()
         return cursor.rowcount
 
@@ -187,7 +160,7 @@ class BatchFetcher:
 
     def fetch(self, mints: Sequence[str]) -> Any:
         request = urllib.request.Request(
-            DEXSCREENER_BATCH_URL + ",".join(mints),
+            JUPITER_PRICE_URL + ",".join(mints),
             headers={"Accept": "application/json", "User-Agent": "launch-guard-fast"})
         with urllib.request.urlopen(
             request, timeout=self._timeout, context=self._ssl
@@ -201,7 +174,7 @@ def next_interval(current: float, base: float, *, rate_limited: bool) -> float:
 
 
 def run_cycle(
-    store: FastPriceStore, fetcher: Any, pinner: PoolPinner, mints: Sequence[str], *,
+    store: FastPriceStore, fetcher: Any, mints: Sequence[str], *,
     heartbeat_seconds: float, clock: Any = time.time,
 ) -> int:
     """Price `mints` in batches and store the rows; raises HTTPError on a 429."""
@@ -211,8 +184,7 @@ def run_cycle(
         began = clock()
         payload = fetcher.fetch(batch)
         done = clock()
-        rows = parse_rows(payload, batch, pinner, at=done,
-                          latency_ms=(done - began) * 1000)
+        rows = parse_rows(payload, batch, at=done, latency_ms=(done - began) * 1000)
         stored += store.add(rows.values(), heartbeat_seconds)
     return stored
 
@@ -241,7 +213,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         "RECOMMENDATION_SNAPSHOT_PATH", "launch_guard_recommendations.json")
     store = FastPriceStore(args.db)
     fetcher = BatchFetcher()
-    pinner = PoolPinner()
     interval, last_prune = base, 0.0
     LOGGER.warning("fast prices: %s every %gs, tokens under %g min old, up to %d",
                    args.db, base, max_age, cap)
@@ -253,7 +224,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 _read_snapshot(snapshot_path), held_mints(book_paths()), now,
                 max_age_minutes=max_age, cap=cap)
             if mints:
-                run_cycle(store, fetcher, pinner, mints, heartbeat_seconds=heartbeat)
+                run_cycle(store, fetcher, mints, heartbeat_seconds=heartbeat)
             if now - last_prune > 3600:
                 last_prune = now
                 store.prune(now - keep_seconds)
