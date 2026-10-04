@@ -394,3 +394,35 @@ def test_chase_guard_also_applies_to_the_fresh_gate_cycle(book, monkeypatch):
         decisions=("MOMENTUM BUY",), fetch_quotes=fetch,
         agent_id=MOMENTUM_TAKE_AGENT_ID, order_usd=10.0))
     assert result["entry"] is None
+
+
+# --- maximum token age --------------------------------------------------------
+
+def test_max_token_age_is_off_by_default_and_validated(monkeypatch):
+    from solana_launch_guard.momentum_take_shadow import (
+        momentum_take_max_token_age_minutes,
+    )
+    assert momentum_take_max_token_age_minutes() == 0.0
+    monkeypatch.setenv("MOMENTUM_TAKE_MAX_TOKEN_AGE_MINUTES", "720")
+    assert momentum_take_max_token_age_minutes() == 720.0
+    monkeypatch.setenv("MOMENTUM_TAKE_MAX_TOKEN_AGE_MINUTES", "-1")
+    with pytest.raises(ValueError):
+        momentum_take_max_token_age_minutes()
+
+
+def test_the_book_skips_tokens_at_or_above_the_max_age(book):
+    from solana_launch_guard.wide_fresh_shadow import wide_fresh_cycle
+
+    async def fetch(mints):
+        return {}
+
+    def cycle(age_minutes):
+        return asyncio.run(wide_fresh_cycle(
+            book, snapshot([_young_row(age_minutes, 10)]),
+            policy=momentum_take_policy(ShadowRecoveryPolicy()),
+            decisions=("MOMENTUM BUY",), fetch_quotes=fetch,
+            agent_id=MOMENTUM_TAKE_AGENT_ID, order_usd=10.0, max_token_age_minutes=720))
+
+    assert cycle(2000)["entry"] is None       # about 33 hours old
+    assert cycle(721)["entry"] is None
+    assert cycle(300)["entry"] is not None    # 5 hours old

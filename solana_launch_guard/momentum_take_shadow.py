@@ -25,6 +25,7 @@ capital book, with two exit changes applied only here:
     they sell when the price falls MOMENTUM_TAKE_YOUNG_TRAIL_PCT (2.5) below the
     peak, or when the gain slips to MOMENTUM_TAKE_YOUNG_FLOOR_PCT (1.2, about the
     round-trip cost) so a reversal is sold before it becomes a loss (see ShadowRecoveryPolicy.young_*).
+  - MOMENTUM_TAKE_MAX_TOKEN_AGE_MINUTES (default 0 = off): skip tokens this old or older.
   - MOMENTUM_TAKE_INTERVAL_SECONDS (default 15, the minimum): poll cadence.
 
 MOMENTUM BUY is paused for live trading; this book trades it on paper only
@@ -96,6 +97,17 @@ def momentum_take_min_token_age_minutes() -> float:
     if not math.isfinite(amount) or amount < 0:
         raise ValueError(
             "MOMENTUM_TAKE_MIN_TOKEN_AGE_MINUTES must be zero or positive")
+    return amount
+
+
+def momentum_take_max_token_age_minutes() -> float:
+    """MOMENTUM_TAKE_MAX_TOKEN_AGE_MINUTES (default 0 = off): skip tokens at or
+    above this age. Since the chase guard the book's biggest drag was tokens over
+    12 hours old (37 trades, -$10.25, 18 of its 30 stops); under 12 hours it was
+    about -$6.8 over 55 trades."""
+    amount = _env_float("MOMENTUM_TAKE_MAX_TOKEN_AGE_MINUTES", 0.0)
+    if amount < 0:
+        raise ValueError("MOMENTUM_TAKE_MAX_TOKEN_AGE_MINUTES must be zero or positive")
     return amount
 
 
@@ -202,6 +214,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                     order_usd=order_usd,
                     max_daily_loss_usd=paper_daily_loss_usd(order_usd),
                     min_token_age_minutes=momentum_take_min_token_age_minutes(),
+                    max_token_age_minutes=momentum_take_max_token_age_minutes(),
                     rug_block_hours=paper_rug_block_hours(),
                     rug_loss_pct=paper_rug_loss_pct(),
                     young_buy_minutes=paper_young_buy_minutes(),
