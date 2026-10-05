@@ -29,8 +29,11 @@ from .hunter_shadow_strategy import (
     ShadowRecoveryPolicy,
     assess_entry,
     assess_exit,
+    hunter_reentry_cooldown_minutes,
+    last_exit_epoch,
     paper_min_token_age_minutes,
     reentry_block_reason,
+    reentry_cooldown_reason,
     too_young_reason,
 )
 from .live_trial_ledger import principal_sale_fraction
@@ -41,8 +44,8 @@ from .live_trial_runner import (
     _live_arbiter,
     live_entry_gate,
 )
-from .strategy_profile import StrategyProfile
 from .openai_agents import OpenAIProposalModel, connection_test
+from .strategy_profile import StrategyProfile
 
 
 def load_dotenv(path: str = ".env") -> None:
@@ -743,6 +746,15 @@ def shadow_once(model: AgentModel | None, book: CapitalBook, *, portfolio_sell_o
                 ),
                 float(quote_row.get("price") or 0),
             )
+            if blocked is None:
+                cooldown = hunter_reentry_cooldown_minutes()
+                if cooldown > 0:
+                    blocked = reentry_cooldown_reason(
+                        last_exit_epoch(
+                            (book.load() or {}).get("agents", {})
+                            .get(agent_id, {}).get("completed_trades", []),
+                            proposal.mint),
+                        time.time(), cooldown)
             if blocked is not None:
                 arbitration = Arbitration(
                     False, 0, (f"re-entry block: {blocked}",) + arbitration.reasons

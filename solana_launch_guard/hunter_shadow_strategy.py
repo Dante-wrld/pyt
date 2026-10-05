@@ -119,6 +119,47 @@ def paper_young_rebuy_after_minutes() -> float:
     return minutes
 
 
+def hunter_reentry_cooldown_minutes() -> float:
+    """HUNTER_REENTRY_COOLDOWN_MINUTES (default 0 = off): hunter-v1's paper loop
+    will not buy a mint again until this long after its last exit on it. Its
+    repeat entries made minutes after an exit lost $0.31-$1.22 a trade (34 trades,
+    -$15 of its -$29.8) while repeats an hour or more apart made +$0.11 a
+    trade. Separate from reentry_block_reason, which the live trial shares."""
+    raw = os.getenv("HUNTER_REENTRY_COOLDOWN_MINUTES")
+    minutes = float(raw) if raw else 0.0
+    if not math.isfinite(minutes) or minutes < 0:
+        raise ValueError("HUNTER_REENTRY_COOLDOWN_MINUTES must be zero or positive")
+    return minutes
+
+
+def last_exit_epoch(trades: list[dict[str, Any]], mint: str) -> float | None:
+    """When the latest completed trade of this mint closed, if there is one."""
+    latest: float | None = None
+    for trade in trades:
+        if trade.get("mint") != mint:
+            continue
+        try:
+            closed = datetime.fromisoformat(str(trade["closed_at"])).timestamp()
+        except (KeyError, ValueError):
+            continue
+        if latest is None or closed > latest:
+            latest = closed
+    return latest
+
+
+def reentry_cooldown_reason(
+    last_exit: float | None, now: float, cooldown_minutes: float
+) -> str | None:
+    """Why a buy of a recently sold mint waits, or None."""
+    if cooldown_minutes <= 0 or last_exit is None:
+        return None
+    waited = (now - last_exit) / 60
+    if waited >= cooldown_minutes:
+        return None
+    return (f"sold this mint {waited:.0f} min ago; waits {cooldown_minutes:g} min "
+            f"after an exit (HUNTER_REENTRY_COOLDOWN_MINUTES)")
+
+
 def too_young_reason(
     candidate: dict[str, Any], now: float, min_age_minutes: float
 ) -> str | None:

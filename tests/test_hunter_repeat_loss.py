@@ -104,3 +104,58 @@ def test_shadow_cycle_applies_the_graduation_rule(tmp_path, monkeypatch,
     assert arbitration["approved"] is approved, arbitration
     if not approved:
         assert any("re-entry block" in r for r in arbitration["reasons"])
+
+
+# --- re-entry cooldown (HUNTER_REENTRY_COOLDOWN_MINUTES) ----------------------
+
+def test_cooldown_functions(monkeypatch):
+    from solana_launch_guard.hunter_shadow_strategy import (
+        hunter_reentry_cooldown_minutes,
+        last_exit_epoch,
+        reentry_cooldown_reason,
+    )
+    assert hunter_reentry_cooldown_minutes() == 0.0
+    monkeypatch.setenv("HUNTER_REENTRY_COOLDOWN_MINUTES", "60")
+    assert hunter_reentry_cooldown_minutes() == 60.0
+    monkeypatch.setenv("HUNTER_REENTRY_COOLDOWN_MINUTES", "-5")
+    with pytest.raises(ValueError):
+        hunter_reentry_cooldown_minutes()
+    trades = [{"mint": "A", "closed_at": "2026-10-04T10:00:00+00:00"},
+              {"mint": "A", "closed_at": "2026-10-04T12:00:00+00:00"},
+              {"mint": "B", "closed_at": "2026-10-04T13:00:00+00:00"},
+              {"mint": "A", "closed_at": "garbage"}, {"mint": "A"}]
+    last = last_exit_epoch(trades, "A")
+    assert last == datetime(2026, 10, 4, 12, 0, tzinfo=UTC).timestamp()
+    assert last_exit_epoch(trades, "NOPE") is None
+    assert reentry_cooldown_reason(last, last + 30 * 60, 60) is not None
+    assert "30 min ago" in reentry_cooldown_reason(last, last + 30 * 60, 60)
+    assert reentry_cooldown_reason(last, last + 61 * 60, 60) is None
+    assert reentry_cooldown_reason(last, last + 1, 0) is None        # off
+    assert reentry_cooldown_reason(None, last, 60) is None           # never sold
+
+
+def test_the_shadow_cycle_waits_out_the_cooldown_after_an_exit(tmp_path, monkeypatch):
+    monkeypatch.setenv("HUNTER_REENTRY_COOLDOWN_MINUTES", "60")
+    book = _book(tmp_path)
+    _round_trip(book, READY_MINT, 0.85, 0.9)                      # a win: no loss-streak block
+    arbitration = _cycle(tmp_path, monkeypatch, book)
+    assert arbitration["approved"] is False
+    assert any("re-entry block: sold this mint" in r for r in arbitration["reasons"])
+    # the same exit two hours ago: the cooldown has passed
+    payload = book.load()
+    old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+    for fill in payload["agents"]["hunter-v1"]["completed_trades"]:
+        fill["closed_at"] = old
+    book._write(payload)
+    # Asserted on the reasons, not on "approved": the approval path depends on
+    # other state (a known full-suite flake, see the baseline's
+    # test_shadow_cycle_applies_the_graduation_rule[0.85-True]).
+    assert not any("re-entry block" in r
+                   for r in _cycle(tmp_path, monkeypatch, book)["reasons"])
+
+
+def test_without_the_cooldown_setting_a_recent_exit_does_not_block(tmp_path, monkeypatch):
+    book = _book(tmp_path)
+    _round_trip(book, READY_MINT, 0.85, 0.9)
+    assert not any("re-entry block" in r
+                   for r in _cycle(tmp_path, monkeypatch, book)["reasons"])
