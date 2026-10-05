@@ -47,13 +47,11 @@ import json
 import logging
 import os
 import time
-from collections.abc import Iterable, Mapping, Sequence
-from typing import Any
+from collections.abc import Sequence
 
 from .agent_capital import CapitalBook
 from .agents import AgentRole
 from .entry_context import VenueLookup, context_path, lookups_enabled, record_entry
-from .fast_prices import BatchFetcher, parse_rows
 from .hunter_shadow_strategy import (
     ShadowRecoveryPolicy,
     paper_rug_block_hours,
@@ -61,6 +59,7 @@ from .hunter_shadow_strategy import (
     paper_young_buy_minutes,
     paper_young_rebuy_after_minutes,
 )
+from .jupiter_quotes import JupiterQuotes, held_board_rows, without_mints
 from .momentum_take_shadow import _env_float, momentum_take_decisions
 from .position_quotes import held_mints
 from .swing_strategy import _read_snapshot
@@ -77,68 +76,6 @@ class YoungBigCapitalBook(CapitalBook):
     AGENTS: tuple[tuple[str, AgentRole], ...] = (
         (YOUNG_BIG_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
     )
-
-
-def held_board_rows(
-    snapshot: Mapping[str, Any], held: Iterable[str],
-) -> dict[str, dict[str, Any]]:
-    """The board's latest row for each held mint (liquidity and flow fields)."""
-    wanted = set(held)
-    rows: dict[str, dict[str, Any]] = {}
-    for key in ("tracked_candidates", "candidates"):
-        for row in snapshot.get(key) or []:
-            if isinstance(row, dict) and row.get("mint") in wanted:
-                rows[str(row["mint"])] = row
-    return rows
-
-
-def without_mints(snapshot: Mapping[str, Any], mints: Iterable[str]) -> dict[str, Any]:
-    """The snapshot with these mints' rows removed, so the cycle prices them
-    through its off-board lookup (Jupiter here) instead of the board quote."""
-    drop = set(mints)
-    out = dict(snapshot)
-    for key in ("tracked_candidates", "candidates"):
-        out[key] = [r for r in snapshot.get(key) or []
-                    if not (isinstance(r, dict) and r.get("mint") in drop)]
-    return out
-
-
-class JupiterQuotes:
-    """Held-mint prices from Jupiter, with the last board row's liquidity and
-    flow fields (so the liquidity-collapse exit still works) and a fallback to
-    that board row when Jupiter has no price or the request fails."""
-
-    def __init__(self, fetcher: Any = None) -> None:
-        self._fetcher = fetcher or BatchFetcher(timeout_seconds=8.0)
-        self.board_rows: dict[str, dict[str, Any]] = {}
-
-    def _prices(self, mints: Sequence[str]) -> dict[str, float]:
-        payload = self._fetcher.fetch(list(mints))
-        rows = parse_rows(payload, mints, at=time.time(), latency_ms=0.0)
-        return {mint: float(row[3]) for mint, row in rows.items()}
-
-    async def quotes(self, mints: Sequence[str]) -> dict[str, dict[str, Any]]:
-        try:
-            prices = await asyncio.to_thread(self._prices, mints)
-        except Exception as exc:  # noqa: BLE001 - fall back to the board quote
-            LOGGER.warning("young-big: Jupiter prices failed, using board: %s", exc)
-            prices = {}
-        out: dict[str, dict[str, Any]] = {}
-        for mint in mints:
-            base = dict(self.board_rows.get(mint) or {})
-            if mint in prices:
-                out[mint] = {**base, "price": prices[mint], "price_currency": "USD"}
-            elif base:
-                out[mint] = base
-        return out
-
-    async def entry_price(self, mint: str) -> float | None:
-        try:
-            prices = await asyncio.to_thread(self._prices, [mint])
-        except Exception as exc:  # noqa: BLE001 - keep the board price
-            LOGGER.warning("young-big: entry price lookup failed: %s", exc)
-            return None
-        return prices.get(mint)
 
 
 def young_big_max_token_age_minutes() -> float:

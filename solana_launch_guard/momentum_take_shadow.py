@@ -26,7 +26,15 @@ capital book, with two exit changes applied only here:
     peak, or when the gain slips to MOMENTUM_TAKE_YOUNG_FLOOR_PCT (1.2, about the
     round-trip cost) so a reversal is sold before it becomes a loss (see ShadowRecoveryPolicy.young_*).
   - MOMENTUM_TAKE_MAX_TOKEN_AGE_MINUTES (default 0 = off): skip tokens this old or older.
-  - MOMENTUM_TAKE_INTERVAL_SECONDS (default 15, the minimum): poll cadence.
+  - MOMENTUM_TAKE_INTERVAL_SECONDS (default 15, the minimum): poll cadence while flat.
+
+Prices: like young-big-v1, a held position is priced from Jupiter (updates every
+~5 s) every MOMENTUM_TAKE_FAST_INTERVAL_SECONDS (default 5, minimum 3) instead of
+from the board's ~30 s-old DEX Screener quote, the entry fill uses a fresh Jupiter
+price, and an entry is skipped when that price is more than
+MOMENTUM_TAKE_MAX_ENTRY_DEVIATION_PCT (default 25, 0 = off) from the board price
+the signal used (two rugged tokens were 'bought' at their stale pre-rug price and
+booked -97% and -95%). Falls back to the board quote if Jupiter fails.
 
 MOMENTUM BUY is paused for live trading; this book trades it on paper only
 and records whether the live gate would have refused each entry. It never
@@ -57,6 +65,8 @@ from .hunter_shadow_strategy import (
     paper_young_buy_minutes,
     paper_young_rebuy_after_minutes,
 )
+from .jupiter_quotes import JupiterQuotes, held_board_rows, without_mints
+from .position_quotes import held_mints
 from .swing_strategy import _read_snapshot
 from .wide_fresh_shadow import wide_fresh_cycle
 from .wide_shadow import paper_daily_loss_usd, paper_order_usd
@@ -165,6 +175,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--interval", type=float,
         default=_env_float("MOMENTUM_TAKE_INTERVAL_SECONDS", 15.0))
+    parser.add_argument(
+        "--fast-interval", type=float,
+        default=_env_float("MOMENTUM_TAKE_FAST_INTERVAL_SECONDS", 5.0))
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--status", action="store_true")
     args = parser.parse_args(argv)
@@ -201,12 +214,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         max_open,
     )
     venue_lookup = VenueLookup() if lookups_enabled() else None
+    jupiter = JupiterQuotes()
+    fast_interval = max(args.fast_interval, 3.0)
     while True:
         try:
+            snapshot = _read_snapshot(snapshot_path)
+            held = held_mints([args.book])
+            jupiter.board_rows.update(held_board_rows(snapshot, held))
+            snapshot = without_mints(snapshot, held)
             result = asyncio.run(
                 wide_fresh_cycle(
                     book,
-                    _read_snapshot(snapshot_path),
+                    snapshot,
                     policy=policy,
                     decisions=decisions,
                     max_open_positions=max_open,
@@ -220,6 +239,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                     young_buy_minutes=paper_young_buy_minutes(),
                     young_rebuy_after_minutes=paper_young_rebuy_after_minutes(),
                     venue_lookup=venue_lookup,
+                    fetch_quotes=jupiter.quotes,
+                    refresh_entry_price=jupiter.entry_price,
+                    max_entry_deviation_pct=_env_float(
+                        "MOMENTUM_TAKE_MAX_ENTRY_DEVIATION_PCT", 25.0),
                 )
             )
             for review in result["exits"]:
@@ -246,7 +269,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             LOGGER.warning("momentum-take cycle skipped: %s", exc)
         if args.once:
             return
-        time.sleep(max(args.interval, 15.0))
+        flat = not held_mints([args.book])
+        time.sleep(max(args.interval, 15.0) if flat else fast_interval)
 
 
 if __name__ == "__main__":

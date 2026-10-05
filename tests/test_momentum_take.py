@@ -426,3 +426,27 @@ def test_the_book_skips_tokens_at_or_above_the_max_age(book):
     assert cycle(2000)["entry"] is None       # about 33 hours old
     assert cycle(721)["entry"] is None
     assert cycle(300)["entry"] is not None    # 5 hours old
+
+
+# --- fresh-price entry for momentum-take-v1 -------------------------------------
+
+def test_momentum_take_skips_a_token_that_rugged_after_the_board_quote(book):
+    from solana_launch_guard.wide_fresh_shadow import wide_fresh_cycle
+
+    async def fetch(mints):
+        return {}
+
+    def cycle(fresh_price):
+        async def fresh(mint):
+            return fresh_price
+
+        return asyncio.run(wide_fresh_cycle(
+            book, snapshot([momentum()]), policy=momentum_take_policy(ShadowRecoveryPolicy()),
+            decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=MOMENTUM_TAKE_AGENT_ID,
+            order_usd=10.0, refresh_entry_price=fresh, max_entry_deviation_pct=25.0))
+
+    rugged = cycle(0.03)                                   # board says 1.0; fresh price -97%
+    assert rugged["entry"] is None and rugged["skipped_entry"]["deviation_pct"] == -97.0
+    assert not book.load()["agents"][MOMENTUM_TAKE_AGENT_ID]["positions"]
+    bought = cycle(0.95)
+    assert bought["entry"]["price"] == 0.95
