@@ -11,7 +11,9 @@ price/v3) updates every ~5.3 s on the same token, so this process records
 that instead.
 
 Each cycle it picks the fresh mints (under FAST_PRICES_MAX_AGE_MINUTES old, from
-the recommendations snapshot, plus anything a paper book holds), prices them in
+the recommendations snapshot, plus anything a paper book holds or closed a trade
+on in the last FAST_PRICES_TRACK_TRADED_HOURS, default 6, so what a token does
+after our exit is recorded too), prices them in
 batched Jupiter requests and writes launch_guard_fast_prices.db:
 
   jup_prices(at, latency_ms, mint, price, block_id)
@@ -36,6 +38,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +59,35 @@ def _env_float(name: str, default: float) -> float:
     except ValueError:
         return default
     return value if math.isfinite(value) else default
+
+
+def recently_traded_mints(
+    paths: Iterable[str | Path], now: float, hours: float,
+) -> list[str]:
+    """Mints a paper book closed a trade on within the last `hours`, most recent
+    first. Kept recording after the exit so a "what happened next" study (a
+    swing or runner on a token that survived) has the price path for hours,
+    not just the first hour of a token's life."""
+    if hours <= 0:
+        return []
+    latest: dict[str, float] = {}
+    for path in paths:
+        try:
+            payload = json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            continue
+        agents = payload.get("agents") if isinstance(payload, dict) else None
+        for account in (agents or {}).values():
+            trades = account.get("completed_trades") if isinstance(account, dict) else None
+            for trade in trades or []:
+                try:
+                    closed = datetime.fromisoformat(str(trade["closed_at"])).timestamp()
+                    mint = trade["mint"]
+                except (KeyError, ValueError, TypeError):
+                    continue
+                if isinstance(mint, str) and now - closed <= hours * 3600:
+                    latest[mint] = max(latest.get(mint, 0.0), closed)
+    return sorted(latest, key=lambda m: -latest[m])
 
 
 def select_mints(
@@ -209,6 +241,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     cap = int(_env_float("FAST_PRICES_MAX_MINTS", 60))
     heartbeat = _env_float("FAST_PRICES_HEARTBEAT_SECONDS", 30.0)
     keep_seconds = _env_float("FAST_PRICES_KEEP_DAYS", 7.0) * 86400
+    track_hours = _env_float("FAST_PRICES_TRACK_TRADED_HOURS", 6.0)
     snapshot_path = os.getenv(
         "RECOMMENDATION_SNAPSHOT_PATH", "launch_guard_recommendations.json")
     store = FastPriceStore(args.db)
@@ -220,8 +253,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         rate_limited = False
         try:
             now = time.time()
+            held = held_mints(book_paths())
+            kept = [m for m in recently_traded_mints(book_paths(), now, track_hours)
+                    if m not in set(held)]
             mints = select_mints(
-                _read_snapshot(snapshot_path), held_mints(book_paths()), now,
+                _read_snapshot(snapshot_path), held + kept, now,
                 max_age_minutes=max_age, cap=cap)
             if mints:
                 run_cycle(store, fetcher, mints, heartbeat_seconds=heartbeat)

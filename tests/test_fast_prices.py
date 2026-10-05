@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import sqlite3
-import time
 import urllib.error
 
 import pytest
@@ -9,6 +8,7 @@ from solana_launch_guard.fast_prices import (
     FastPriceStore,
     next_interval,
     parse_rows,
+    recently_traded_mints,
     run_cycle,
     select_mints,
 )
@@ -97,3 +97,24 @@ def test_next_interval_doubles_to_a_cap_and_resets():
     assert next_interval(40, 5, rate_limited=True) == 60
     assert next_interval(60, 5, rate_limited=True) == 60
     assert next_interval(60, 5, rate_limited=False) == 5
+
+
+def test_recently_traded_mints(tmp_path):
+    import json as _json
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
+    iso = lambda ago: (now - timedelta(minutes=ago)).isoformat()
+    book = tmp_path / "book.json"
+    book.write_text(_json.dumps({"agents": {
+        "a": {"completed_trades": [
+            {"mint": "OLD", "closed_at": iso(600)},
+            {"mint": "RECENT", "closed_at": iso(30)},
+            {"mint": "NEWEST", "closed_at": iso(5)},
+            {"mint": "RECENT", "closed_at": iso(200)},
+            {"mint": "BADTIME", "closed_at": "garbage"}, {"closed_at": iso(1)}]},
+        "b": {"completed_trades": [{"mint": "OTHER", "closed_at": iso(100)}]}}}))
+    got = recently_traded_mints([book, tmp_path / "missing.json"], now.timestamp(), 6)
+    assert got == ["NEWEST", "RECENT", "OTHER"]            # most recent first, no duplicates
+    assert recently_traded_mints([book], now.timestamp(), 0.1) == ["NEWEST"]
+    assert recently_traded_mints([book], now.timestamp(), 0) == []   # off
