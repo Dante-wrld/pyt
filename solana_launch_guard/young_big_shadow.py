@@ -17,6 +17,8 @@ next to momentum-take-v1 as the control (same entries, flat +2%, all ages):
   - YOUNG_BIG_TAKE_PCT (default 15): sell everything at this gain.
   - YOUNG_BIG_STOP_LOSS_PCT (default 10): hard stop.
   - YOUNG_BIG_MAX_HOLD_SECONDS (default 600): sell whatever is left then.
+  - YOUNG_BIG_MAX_ENTRY_DEVIATION_PCT (default 25, 0 = off): skip an entry whose fresh
+    Jupiter price is further than this from the board price the signal used.
   - YOUNG_BIG_INTERVAL_SECONDS (default 15, minimum 15): poll cadence while flat.
   - YOUNG_BIG_FAST_INTERVAL_SECONDS (default 5, minimum 3): cadence while holding.
 
@@ -232,6 +234,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                 fetch_quotes=jupiter.quotes,
                 refresh_entry_price=jupiter.entry_price,
                 venue_lookup=venue_lookup,
+                max_entry_deviation_pct=_env_float(
+                    "YOUNG_BIG_MAX_ENTRY_DEVIATION_PCT", 25.0),
             ))
             for review in result["exits"]:
                 if "fill" in review:

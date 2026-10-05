@@ -254,3 +254,35 @@ def test_a_held_position_exits_on_the_jupiter_price_not_the_stale_board_price(bo
         agent_id=YOUNG_BIG_AGENT_ID, order_usd=10.0, max_token_age_minutes=30))
     assert any("fill" in e for e in result["exits"])              # +20% >= the 15% take
     assert book.load()["agents"][YOUNG_BIG_AGENT_ID]["completed_trades"]
+
+
+def test_an_entry_far_from_the_board_price_is_skipped(book):
+    async def fetch(mints):
+        return {}
+
+    def cycle(fresh_price, deviation=25.0):
+        async def fresh(mint):
+            return fresh_price
+
+        return asyncio.run(wide_fresh_cycle(
+            book, _snapshot([_row(12)]), policy=young_big_policy(),
+            decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=YOUNG_BIG_AGENT_ID,
+            order_usd=10.0, max_token_age_minutes=30, refresh_entry_price=fresh,
+            max_entry_deviation_pct=deviation))
+
+    crashed = cycle(0.16)                                     # a rugged token: -84% vs the board
+    assert crashed["entry"] is None and crashed["skipped_entry"]["deviation_pct"] == -84.0
+    assert not book.load()["agents"][YOUNG_BIG_AGENT_ID]["positions"]
+    assert cycle(1.30)["entry"] is None                      # +30%: already ran
+    assert cycle(0.80)["entry"]["price"] == 0.80             # -20%: within the band
+
+
+def test_the_deviation_check_is_off_without_a_refreshed_price(book):
+    async def fetch(mints):
+        return {}
+
+    result = asyncio.run(wide_fresh_cycle(
+        book, _snapshot([_row(12)]), policy=young_big_policy(),
+        decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=YOUNG_BIG_AGENT_ID,
+        order_usd=10.0, max_token_age_minutes=30, max_entry_deviation_pct=25.0))
+    assert result["entry"] is not None

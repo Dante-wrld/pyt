@@ -194,6 +194,7 @@ async def wide_fresh_cycle(
     young_rebuy_after_minutes: float = 120.0,
     refresh_entry_price: Callable[[str], Awaitable[float | None]] | None = None,
     venue_lookup: Callable[[str], Awaitable[str | None]] | None = None,
+    max_entry_deviation_pct: float = 0.0,
 ) -> dict[str, Any]:
     """Same as wide_shadow.wide_cycle, plus the fresh-setup re-entry gate on
     top of the shared re-entry rule. `agent_id` lets another paper book
@@ -314,6 +315,19 @@ async def wide_fresh_cycle(
                     fresher = None
                 if fresher is not None and math.isfinite(fresher) and fresher > 0:
                     entry_price = fresher
+                    deviation = (fresher / float(pick["price"]) - 1) * 100
+                    if (max_entry_deviation_pct > 0
+                            and abs(deviation) > max_entry_deviation_pct):
+                        LOGGER.warning(
+                            "wide-fresh: skipped %s: fresh price %.6g is %+.0f%% from "
+                            "the board price %.6g the signal used", pick["mint"][:8],
+                            fresher, deviation, float(pick["price"]))
+                        return {"agent_id": agent_id, "mode": "shadow",
+                                "live_execution": False, "exits": exits, "entry": None,
+                                "skipped_entry": {"mint": pick["mint"],
+                                                  "deviation_pct": round(deviation, 1)},
+                                "daily_realized_pnl_usd": daily,
+                                "at": datetime.fromtimestamp(at, UTC).isoformat()}
             book.reserve_shadow_buy(
                 agent_id=agent_id, mint=pick["mint"],
                 symbol=str(pick.get("symbol") or pick["mint"][:6]),
