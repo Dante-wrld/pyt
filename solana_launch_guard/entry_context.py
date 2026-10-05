@@ -192,6 +192,35 @@ def recent_volatility(
     return (sum((m - mean) ** 2 for m in moves) / len(moves)) ** 0.5
 
 
+def entry_premium(
+    fast_db_path: str | Path, mint: str, price: float, now: float, *,
+    window_seconds: float = 40.0,
+) -> float | None:
+    """% by which `price` sits above the median of the token's prior readings in
+    the last `window_seconds` (the newest reading is left out, as in the study),
+    or None with under 5 readings. Of 116 MOMENTUM BUY entries (both books) the
+    57 bought at or below that median averaged -0.6% (-$3.47 in total) and the 59
+    bought above it lost $49: buying a one-tick spike."""
+    try:
+        connection = _read_only(fast_db_path)
+        try:
+            rows = connection.execute(
+                "SELECT at, price FROM jup_prices WHERE mint = ? AND at BETWEEN ? AND ? "
+                "ORDER BY at", (mint, now - window_seconds, now + 1)).fetchall()
+        finally:
+            connection.close()
+    except (sqlite3.Error, OSError):
+        return None
+    if len(rows) < 5 or price <= 0:
+        return None
+    prior = sorted(p for _, p in rows[:-1] if p > 0)
+    if not prior:
+        return None
+    mid = len(prior) // 2
+    median = prior[mid] if len(prior) % 2 else (prior[mid - 1] + prior[mid]) / 2
+    return (price / median - 1) * 100
+
+
 def latest_volume_m5(db_path: str | Path, mint: str, now: float) -> float | None:
     """The board's latest 5-minute volume for this mint (board_samples), if it
     was sampled within the last 2 minutes."""
@@ -239,6 +268,9 @@ def record_entry(
             latest_volume_m5(db_path, str(entry.get("mint")), at)),
         "vol_30s_pct": (lambda v: None if v is None else round(v, 1))(
             recent_volatility(fast_db_path, str(entry.get("mint")), at)),
+        "entry_premium_pct": (lambda v: None if v is None else round(v, 1))(
+            entry_premium(fast_db_path, str(entry.get("mint")),
+                          float(entry.get("price") or 0), at)),
     }
     try:
         with Path(path).open("a", encoding="utf-8") as handle:

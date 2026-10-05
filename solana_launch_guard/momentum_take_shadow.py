@@ -28,6 +28,8 @@ capital book, with two exit changes applied only here:
   - MOMENTUM_TAKE_MAX_TOKEN_AGE_MINUTES (default 0 = off): skip tokens this old or older.
   - MOMENTUM_TAKE_MAX_VOLATILITY_PCT (default 10, 0 = off): skip a token whose last ~30 s
     were violent (std dev of its 5-second moves at or above this %); unknown never blocks.
+  - MOMENTUM_TAKE_MAX_ENTRY_PREMIUM_PCT (default 1, 0 = off): skip an entry whose price is
+    more than this % above the median of the token's prior ~35 s (buying a one-tick spike).
   - MOMENTUM_TAKE_INTERVAL_SECONDS (default 15, the minimum): poll cadence while flat.
 
 Prices: like young-big-v1, a held position is priced from Jupiter (updates every
@@ -61,6 +63,7 @@ from .agents import AgentRole
 from .entry_context import (
     VenueLookup,
     context_path,
+    entry_premium,
     lookups_enabled,
     recent_volatility,
     record_entry,
@@ -256,6 +259,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                         FAST_PRICES_DB, mint, time.time()),
                     max_volatility_pct=_env_float(
                         "MOMENTUM_TAKE_MAX_VOLATILITY_PCT", 10.0),
+                    entry_premium_check=lambda mint, price: entry_premium(
+                        FAST_PRICES_DB, mint, price, time.time()),
+                    max_entry_premium_pct=_env_float(
+                        "MOMENTUM_TAKE_MAX_ENTRY_PREMIUM_PCT", 1.0),
                 )
             )
             for review in result["exits"]:

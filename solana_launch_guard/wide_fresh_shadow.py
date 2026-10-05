@@ -199,6 +199,8 @@ async def wide_fresh_cycle(
     max_prior_rise_pct: float = 0.0,
     volatility_check: Callable[[str], float | None] | None = None,
     max_volatility_pct: float = 0.0,
+    entry_premium_check: Callable[[str, float], float | None] | None = None,
+    max_entry_premium_pct: float = 0.0,
 ) -> dict[str, Any]:
     """Same as wide_shadow.wide_cycle, plus the fresh-setup re-entry gate on
     top of the shared re-entry rule. `agent_id` lets another paper book
@@ -355,6 +357,19 @@ async def wide_fresh_cycle(
                                                   "deviation_pct": round(deviation, 1)},
                                 "daily_realized_pnl_usd": daily,
                                 "at": datetime.fromtimestamp(at, UTC).isoformat()}
+            if entry_premium_check is not None and max_entry_premium_pct > 0:
+                premium = entry_premium_check(str(pick["mint"]), entry_price)
+                if premium is not None and premium > max_entry_premium_pct:
+                    LOGGER.info(
+                        "wide-fresh: skipped %s: entry price is %.1f%% above its "
+                        "recent median (limit %g%%)", str(pick["mint"])[:8], premium,
+                        max_entry_premium_pct)
+                    return {"agent_id": agent_id, "mode": "shadow",
+                            "live_execution": False, "exits": exits, "entry": None,
+                            "skipped_entry": {"mint": pick["mint"],
+                                              "premium_pct": round(premium, 1)},
+                            "daily_realized_pnl_usd": daily,
+                            "at": datetime.fromtimestamp(at, UTC).isoformat()}
             book.reserve_shadow_buy(
                 agent_id=agent_id, mint=pick["mint"],
                 symbol=str(pick.get("symbol") or pick["mint"][:6]),

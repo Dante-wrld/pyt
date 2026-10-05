@@ -24,6 +24,8 @@ next to momentum-take-v1 as the control (same entries, flat +2%, all ages):
     never blocks).
   - YOUNG_BIG_MAX_VOLATILITY_PCT (default 10, 0 = off): skip a token whose last ~30 s
     were violent (std dev of its 5-second moves at or above this %); unknown never blocks.
+  - YOUNG_BIG_MAX_ENTRY_PREMIUM_PCT (default 1, 0 = off): skip an entry whose price is more
+    than this % above the median of the token's prior ~35 s (buying a one-tick spike).
   - YOUNG_BIG_INTERVAL_SECONDS (default 15, minimum 15): poll cadence while flat.
   - YOUNG_BIG_FAST_INTERVAL_SECONDS (default 5, minimum 3): cadence while holding.
 
@@ -60,6 +62,7 @@ from .entry_context import (
     VenueLookup,
     change_over_last_minute,
     context_path,
+    entry_premium,
     lookups_enabled,
     recent_volatility,
     record_entry,
@@ -192,6 +195,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                 volatility_check=lambda mint: recent_volatility(
                     FAST_PRICES_DB, mint, time.time()),
                 max_volatility_pct=_env_float("YOUNG_BIG_MAX_VOLATILITY_PCT", 10.0),
+                entry_premium_check=lambda mint, price: entry_premium(
+                    FAST_PRICES_DB, mint, price, time.time()),
+                max_entry_premium_pct=_env_float("YOUNG_BIG_MAX_ENTRY_PREMIUM_PCT", 1.0),
             ))
             for review in result["exits"]:
                 if "fill" in review:

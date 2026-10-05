@@ -9,6 +9,7 @@ import pytest
 from solana_launch_guard.entry_context import (
     VenueLookup,
     change_over_last_minute,
+    entry_premium,
     first_seen_minutes,
     is_graduated,
     latest_volume_m5,
@@ -248,3 +249,18 @@ def test_record_entry_includes_the_volatility(tmp_path):
     line = record_entry(tmp_path / "ctx.jsonl", "momentum-take-v1", {"mint": "A"},
                         db_path=tmp_path / "none.db", fast_db_path=fast, now=now)
     assert line["vol_30s_pct"] is not None and line["vol_30s_pct"] > 15
+
+
+def test_entry_premium(tmp_path):
+    now = 10_000.0
+    db = tmp_path / "fast.db"
+    # prior readings around 1.00 (median of all but the newest = 1.00), newest 1.30
+    rows = [(now - 30 + 5 * i, "A", p) for i, p in enumerate([1.0, 0.98, 1.02, 1.0, 1.01, 1.3])]
+    few = [(now - 10, "FEW", 1.0), (now - 5, "FEW", 1.2)]
+    _fast_db(db, rows + few)
+    assert entry_premium(db, "A", 1.30, now) == pytest.approx(30.0, abs=0.5)
+    assert entry_premium(db, "A", 0.95, now) == pytest.approx(-5.0, abs=0.5)
+    assert entry_premium(db, "FEW", 1.2, now) is None            # under 5 readings
+    assert entry_premium(db, "NOPE", 1.0, now) is None
+    assert entry_premium(tmp_path / "missing.db", "A", 1.0, now) is None
+    assert entry_premium(db, "A", 0.0, now) is None

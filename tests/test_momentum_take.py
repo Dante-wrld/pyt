@@ -488,3 +488,47 @@ def test_the_volatility_check_never_blocks_when_unknown_or_off(book, tmp_path):
     other = MomentumTakeCapitalBook(tmp_path / "other.json")
     other.initialize(30)
     assert run(other, 90.0, 0.0)["entry"] is not None               # limit 0 = off
+
+
+# --- entry premium (no spike-buying) ----------------------------------------------
+
+def test_a_spike_tick_entry_is_skipped_but_a_dip_or_unknown_is_bought(book):
+    from solana_launch_guard.wide_fresh_shadow import wide_fresh_cycle
+
+    async def fetch(mints):
+        return {}
+
+    async def fresh(mint):
+        return 1.0
+
+    def cycle(b, premium, limit=1.0):
+        return asyncio.run(wide_fresh_cycle(
+            b, snapshot([momentum()]), policy=momentum_take_policy(ShadowRecoveryPolicy()),
+            decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=MOMENTUM_TAKE_AGENT_ID,
+            order_usd=10.0, refresh_entry_price=fresh,
+            entry_premium_check=lambda mint, price: premium, max_entry_premium_pct=limit))
+
+    skipped = cycle(book, 8.0)                                   # 8% above its recent median
+    assert skipped["entry"] is None and skipped["skipped_entry"]["premium_pct"] == 8.0
+    assert not book.load()["agents"][MOMENTUM_TAKE_AGENT_ID]["positions"]
+    assert cycle(book, 1.5)["entry"] is None                     # just above the 1% limit
+    assert cycle(book, -3.0)["entry"] is not None                # below the median: bought
+
+
+def test_the_premium_check_never_blocks_when_unknown_or_off(book, tmp_path):
+    from solana_launch_guard.wide_fresh_shadow import wide_fresh_cycle
+
+    async def fetch(mints):
+        return {}
+
+    def run(b, premium, limit):
+        return asyncio.run(wide_fresh_cycle(
+            b, snapshot([momentum()]), policy=momentum_take_policy(ShadowRecoveryPolicy()),
+            decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=MOMENTUM_TAKE_AGENT_ID,
+            order_usd=10.0, entry_premium_check=lambda mint, price: premium,
+            max_entry_premium_pct=limit))
+
+    assert run(book, None, 1.0)["entry"] is not None             # unknown
+    other = MomentumTakeCapitalBook(tmp_path / "other.json")
+    other.initialize(30)
+    assert run(other, 50.0, 0.0)["entry"] is not None            # limit 0 = off
