@@ -6,7 +6,6 @@ import json
 import math
 import os
 import time
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -25,6 +24,7 @@ from .agents import (
     TradeAction,
 )
 from .config import _dotenv_value
+from .entry_context import recent_volatility
 from .hunter_shadow_strategy import (
     ShadowRecoveryPolicy,
     assess_entry,
@@ -344,60 +344,72 @@ def funnel_report() -> dict[str, object]:
     }
 
 
+def _env_float_cli(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    try:
+        return float(raw) if raw else default
+    except ValueError:
+        return default
+
+
 class HunterRulesModel:
-    """hunter-v1 doesn't need a model call to pick what to buy: assess_entry
-    (surfaced to every hunter context as recovery_reviews) already produces a
-    deterministic BUY_READY verdict per candidate - the same rule wide_cycle
-    already uses to pick its own entry in wide_shadow.py (best BUY_READY
-    candidate by signal_score), with no OpenAI call. hunter-v1 now keeps
-    trading through an API outage or exhausted credits exactly like
-    wide-v1/wide-fresh-v1/momentum-take-v1 already do. Portfolio-v1 and
-    copy-v1 still go through `fallback` - their mandate (exit judgment,
-    selective leader-copy) isn't a single existing rule the way hunter's
-    board selection is."""
+    """The shadow loop's decisions, with no model and no API call.
+
+    hunter-v1: assess_entry (surfaced to every hunter context as
+    recovery_reviews) already produces a deterministic BUY_READY verdict per
+    candidate - the same rule wide_cycle uses (best BUY_READY candidate by
+    signal_score). copy-v1: follow a leader's fresh buy unless the copy is
+    late (see _copy_proposal). portfolio-v1: always HOLD; the paper books exit
+    their own positions by rule. Earlier versions delegated copy-v1 and
+    portfolio-v1 to an OpenAI model, which was never needed to be profitable,
+    cost ~20 s per failed call once the credits ran out, and left copy-v1 with
+    zero trades."""
 
     HUNTER_ORDER_USD = 5.0
-    # A dead model (exhausted credits) takes ~20s to fail because the client
-    # retries with backoff. portfolio-v1 is asked before hunter, so that
-    # delay pushed hunter's quote past the arbiter's 15s freshness limit and
-    # every one of its buys was rejected as stale. After a failure, skip the
-    # model entirely for this long instead of paying that delay each cycle.
-    MODEL_COOLDOWN_SECONDS = 900.0
 
-    def __init__(
-        self,
-        fallback: AgentModel | None = None,
-        *,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self.fallback = fallback
-        self._clock = clock
-        self._down_until = 0.0
-        self._down_reason = ""
-
-    def _model_down_hold(self) -> dict[str, object]:
-        thesis = f"model unavailable, holding: {self._down_reason}"
-        return {"action": "HOLD", "mint": "", "confidence": 0, "thesis": thesis[:300]}
+    def _copy_proposal(self, context: dict[str, object]) -> dict[str, object]:
+        """copy-v1 without a model: follow a leader's fresh buy unless the copy
+        is already late. A copy is late when the signal is older than
+        COPY_RULE_MAX_AGE_SECONDS (default 300), the price already ran more than
+        COPY_RULE_MAX_RISE_PCT (default 10) above the leader's fill (chasing), or
+        sits more than COPY_RULE_MAX_DROP_PCT (default 15) below it (the leader's
+        trade is underwater). Re-entry, volatility and quote-freshness checks are
+        applied by the caller."""
+        hold = {"action": "HOLD", "mint": "", "confidence": 1.0}
+        signal = context.get("observed_leader_trade")
+        if not isinstance(signal, dict) or not signal.get("mint"):
+            return {**hold, "thesis": "no leader signal"}
+        try:
+            age = time.time() - float(signal.get("detected_at") or 0)
+            move = float(signal.get("price_move_since_entry_pct") or 0)
+        except (TypeError, ValueError):
+            return {**hold, "thesis": "leader signal malformed"}
+        max_age = _env_float_cli("COPY_RULE_MAX_AGE_SECONDS", 300.0)
+        max_rise = _env_float_cli("COPY_RULE_MAX_RISE_PCT", 10.0)
+        max_drop = _env_float_cli("COPY_RULE_MAX_DROP_PCT", 15.0)
+        who = signal.get("leader") or "leader"
+        if age > max_age:
+            return {**hold, "thesis": f"{who}'s buy is {age:.0f}s old (limit {max_age:g}s)"}
+        if move > max_rise:
+            return {**hold, "thesis": f"price already {move:+.1f}% above {who}'s fill (limit +{max_rise:g}%)"}
+        if move < -max_drop:
+            return {**hold, "thesis": f"price {move:+.1f}% below {who}'s fill (limit -{max_drop:g}%)"}
+        wallet = signal.get("leader_wallet")
+        if not wallet:
+            return {**hold, "thesis": f"{who}'s signal has no attributed wallet"}
+        return {"action": "BUY", "mint": signal["mint"], "leader_wallet": wallet,
+                "requested_usd": self.HUNTER_ORDER_USD, "confidence": 0.9,
+                "thesis": f"rules-based copy of {who}: {age:.0f}s old, {move:+.1f}% since their fill"}
 
     def propose(
         self, *, role: AgentRole, context: dict[str, object]
     ) -> dict[str, object]:
-        if role is not AgentRole.OPPORTUNITY_HUNTER:
-            if self.fallback is None:
-                return {"action": "HOLD", "mint": "", "confidence": 0,
-                        "thesis": "no model configured for this role"}
-            # portfolio-v1 is asked first and always has context (every
-            # holding), so an uncaught model failure here aborted the whole
-            # cycle before hunter was ever evaluated. A failed model call is
-            # a HOLD for that role, never a reason to skip hunter.
-            if self._clock() < self._down_until:
-                return self._model_down_hold()
-            try:
-                return self.fallback.propose(role=role, context=context)
-            except (OpenAIError, RuntimeError, ValueError, OSError) as exc:
-                self._down_reason = friendly_api_error(exc)
-                self._down_until = self._clock() + self.MODEL_COOLDOWN_SECONDS
-                return self._model_down_hold()
+        if role is AgentRole.PORTFOLIO_MANAGER:
+            return {"action": "HOLD", "mint": "", "confidence": 1.0,
+                    "thesis": "rules-based: portfolio-v1 makes no model call; the "
+                              "paper books exit their own positions by rule"}
+        if role is AgentRole.COPY_TRADER:
+            return self._copy_proposal(context)
         reviews = context.get("recovery_reviews")
         reviews = reviews if isinstance(reviews, dict) else {}
         watched = context.get("watched_candidates")
@@ -433,7 +445,7 @@ def shadow_core_loop(book: CapitalBook, *, interval_seconds: int = 60) -> None:
                     "AGENT_COPY_SIGNAL_PATH", "launch_guard_copy_signals.json"
                 ))
                 fresh = (
-                    _snapshot_is_fresh(recommendations) and bool(_solana_opportunity(recommendations.get("candidates")) or (recommendations.get("tracked_candidates") and (book.load() or {}).get("agents", {}).get("hunter-v1", {}).get("positions"))),
+                    _snapshot_is_fresh(recommendations) and bool(_solana_opportunity(recommendations.get("candidates")) or (recommendations.get("tracked_candidates") and any((book.load() or {}).get("agents", {}).get(agent, {}).get("positions") for agent in ("hunter-v1", "copy-v1")))),
                     _snapshot_is_fresh(portfolio) and bool(
                         _priced_sell_signal(portfolio.get("signals"))
                         or portfolio.get("loss_sale_reviews")
@@ -447,7 +459,7 @@ def shadow_core_loop(book: CapitalBook, *, interval_seconds: int = 60) -> None:
                 )
                 if any(fresh) and signature != last_seen:
                     if model is None:
-                        model = HunterRulesModel(fallback=OpenAIProposalModel())
+                        model = HunterRulesModel()
                     result = shadow_once(model, book, core_only=True)
                     print(json.dumps(result, indent=2), flush=True)
                     last_seen = signature
@@ -522,71 +534,74 @@ def shadow_once(model: AgentModel | None, book: CapitalBook, *, portfolio_sell_o
     if not portfolio_sell_only:
         # Existing position marks and exits use the same fresh, read-only quote
         # snapshot as entries; a missing quote can never silently sell a token.
-        open_positions = (book.load() or {}).get("agents", {}).get("hunter-v1", {}).get("positions", {})
-        for mint, old_position in list(open_positions.items()):
-            quote = fresh_quotes.get(mint)
-            if quote is None:
-                shadow_reviews.append({"mint": mint, "state": "HOLD", "reasons": ["fresh matching quote unavailable"]})
-                continue
-            if old_position.get("price_currency") != quote.get("price_currency"):
-                shadow_reviews.append({"mint": mint, "state": "HOLD", "reasons": ["quote currency differs from entry"]})
-                continue
-            price = float(quote.get("price") or 0)
-            if not math.isfinite(price) or price <= 0:
-                continue
-            marked = book.mark_shadow_position("hunter-v1", mint, price)
-            review = (managed_exit_review(
-                marked, quote, recovery_policy, trend_evidence.get(mint, {}),
-                now=time.time()) if swing_enabled else
-                assess_exit(marked, quote, recovery_policy))
-            if review.get("swing_handoff") and not book.delegate_shadow_exit(
-                    "hunter-v1", mint, review):
-                review = assess_exit(marked, quote, recovery_policy)
-                review["reasons"].append("swing allocation exhausted; ordinary exits apply")
-            review.update({"mint": mint, "entry_price": marked["entry_price"], "current_price": price})
-            state = review["state"]
-            if state in {"EXIT", "EMERGENCY_EXIT", "TAKE_PARTIAL"}:
-                fraction = 1.0
-                stage = state
-                if state == "TAKE_PARTIAL":
-                    if not marked.get("principal_recovered"):
-                        fraction = principal_sale_fraction(
-                            float(marked["allocated_usd"]),
-                            float(marked["current_value_usd"]),
-                        )
-                        stage = "PRINCIPAL_RECOVERY"
+        # hunter-v1 and copy-v1 positions are marked and exited by the same
+        # rules (a copy-v1 buy used to have no exit logic at all).
+        for exit_agent in ("hunter-v1", "copy-v1"):
+            open_positions = (book.load() or {}).get("agents", {}).get(exit_agent, {}).get("positions", {})
+            for mint, old_position in list(open_positions.items()):
+                quote = fresh_quotes.get(mint)
+                if quote is None:
+                    shadow_reviews.append({"mint": mint, "state": "HOLD", "reasons": ["fresh matching quote unavailable"]})
+                    continue
+                if old_position.get("price_currency") != quote.get("price_currency"):
+                    shadow_reviews.append({"mint": mint, "state": "HOLD", "reasons": ["quote currency differs from entry"]})
+                    continue
+                price = float(quote.get("price") or 0)
+                if not math.isfinite(price) or price <= 0:
+                    continue
+                marked = book.mark_shadow_position(exit_agent, mint, price)
+                review = (managed_exit_review(
+                    marked, quote, recovery_policy, trend_evidence.get(mint, {}),
+                    now=time.time()) if swing_enabled else
+                    assess_exit(marked, quote, recovery_policy))
+                if review.get("swing_handoff") and not book.delegate_shadow_exit(
+                        exit_agent, mint, review):
+                    review = assess_exit(marked, quote, recovery_policy)
+                    review["reasons"].append("swing allocation exhausted; ordinary exits apply")
+                review.update({"agent_id": exit_agent, "mint": mint, "entry_price": marked["entry_price"], "current_price": price})
+                state = review["state"]
+                if state in {"EXIT", "EMERGENCY_EXIT", "TAKE_PARTIAL"}:
+                    fraction = 1.0
+                    stage = state
+                    if state == "TAKE_PARTIAL":
+                        if not marked.get("principal_recovered"):
+                            fraction = principal_sale_fraction(
+                                float(marked["allocated_usd"]),
+                                float(marked["current_value_usd"]),
+                            )
+                            stage = "PRINCIPAL_RECOVERY"
+                        else:
+                            fraction = recovery_policy.second_stage_fraction
+                            stage = "SECOND_STAGE"
+                    sell_value = float(marked["current_value_usd"]) * fraction
+                    approval = shadow_arbiter.evaluate_shadow_exit(
+                        sell_value,
+                        RiskSnapshot(mode="shadow", liquidity_usd=float(quote.get("liquidity_usd") or 0),
+                                     quote_age_seconds=max(0, time.time() - float(quote["quoted_at"])),
+                                     quoted_price_impact_pct=float(quote.get("quoted_price_impact_pct") or 0)),
+                    )
+                    review["arbitration"] = {"approved": approval.approved, "approved_usd": approval.approved_usd,
+                                             "reasons": list(approval.reasons)}
+                    # The minimum sell keeps partial exits from becoming dust
+                    # trades. It must not apply to closing the whole position: a
+                    # rugged token worth $0.09 could never be sold, so its loss
+                    # stayed unbooked and its slot and cash stayed reserved.
+                    closes_everything = fraction >= 1.0
+                    if approval.approved and (
+                        approval.approved_usd >= recovery_policy.min_sell_usd
+                        or closes_everything
+                    ):
+                        fraction = min(1.0, approval.approved_usd / float(marked["current_value_usd"]))
+                        if state in {"EXIT", "EMERGENCY_EXIT"} and fraction < 1:
+                            stage = "EXIT_CHUNK"
+                        slippage = float(quote.get("estimated_slippage_pct") or 0)
+                        if not math.isfinite(slippage) or not 0 <= slippage < 100:
+                            slippage = 0
+                        review["shadow_fill"] = book.close_shadow_position(exit_agent, mint, fraction=fraction, stage=stage, slippage_pct=slippage)
+                        review["remaining_position"] = (book.load() or {}).get("agents", {}).get(exit_agent, {}).get("positions", {}).get(mint)
                     else:
-                        fraction = recovery_policy.second_stage_fraction
-                        stage = "SECOND_STAGE"
-                sell_value = float(marked["current_value_usd"]) * fraction
-                approval = shadow_arbiter.evaluate_shadow_exit(
-                    sell_value,
-                    RiskSnapshot(mode="shadow", liquidity_usd=float(quote.get("liquidity_usd") or 0),
-                                 quote_age_seconds=max(0, time.time() - float(quote["quoted_at"])),
-                                 quoted_price_impact_pct=float(quote.get("quoted_price_impact_pct") or 0)),
-                )
-                review["arbitration"] = {"approved": approval.approved, "approved_usd": approval.approved_usd,
-                                         "reasons": list(approval.reasons)}
-                # The minimum sell keeps partial exits from becoming dust
-                # trades. It must not apply to closing the whole position: a
-                # rugged token worth $0.09 could never be sold, so its loss
-                # stayed unbooked and its slot and cash stayed reserved.
-                closes_everything = fraction >= 1.0
-                if approval.approved and (
-                    approval.approved_usd >= recovery_policy.min_sell_usd
-                    or closes_everything
-                ):
-                    fraction = min(1.0, approval.approved_usd / float(marked["current_value_usd"]))
-                    if state in {"EXIT", "EMERGENCY_EXIT"} and fraction < 1:
-                        stage = "EXIT_CHUNK"
-                    slippage = float(quote.get("estimated_slippage_pct") or 0)
-                    if not math.isfinite(slippage) or not 0 <= slippage < 100:
-                        slippage = 0
-                    review["shadow_fill"] = book.close_shadow_position("hunter-v1", mint, fraction=fraction, stage=stage, slippage_pct=slippage)
-                    review["remaining_position"] = (book.load() or {}).get("agents", {}).get("hunter-v1", {}).get("positions", {}).get(mint)
-                else:
-                    review["reasons"].append(f"shadow exit blocked or below ${recovery_policy.min_sell_usd:.2f} minimum")
-            shadow_reviews.append(review)
+                        review["reasons"].append(f"shadow exit blocked or below ${recovery_policy.min_sell_usd:.2f} minimum")
+                shadow_reviews.append(review)
     candidate = _solana_opportunity(recommendations.get("candidates")) if core_only and _snapshot_is_fresh(recommendations) else ({} if core_only else _first_dict(recommendations.get("candidates")))
     holding = _priced_sell_signal(portfolio.get("signals")) if (portfolio_sell_only or core_only) and _snapshot_is_fresh(portfolio) else ({} if portfolio_sell_only or core_only else _first_dict(portfolio.get("signals")))
     leader = (
@@ -759,6 +774,34 @@ def shadow_once(model: AgentModel | None, book: CapitalBook, *, portfolio_sell_o
                 arbitration = Arbitration(
                     False, 0, (f"re-entry block: {blocked}",) + arbitration.reasons
                 )
+        elif role is AgentRole.COPY_TRADER and proposal.action is TradeAction.BUY:
+            # Same paper guards as hunter-v1 on a copy: the shared loss-streak
+            # re-entry rule, the post-exit cooldown, and no entry into a token
+            # whose last ~30 seconds were violent (unknown never blocks).
+            copy_quote = fresh_quotes.get(proposal.mint) or {}
+            blocked = reentry_block_reason(
+                book.sell_history(
+                    agent_id, proposal.mint,
+                    price_currency=str(copy_quote.get("price_currency") or ""),
+                ),
+                float(copy_quote.get("price") or 0),
+            )
+            if blocked is None and hunter_reentry_cooldown_minutes() > 0:
+                blocked = reentry_cooldown_reason(
+                    last_exit_epoch(
+                        (book.load() or {}).get("agents", {}).get(agent_id, {})
+                        .get("completed_trades", []), proposal.mint),
+                    time.time(), hunter_reentry_cooldown_minutes())
+            if blocked is None:
+                vol_limit = _env_float_cli("COPY_RULE_MAX_VOLATILITY_PCT", 10.0)
+                vol = (recent_volatility(
+                    os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db"),
+                    proposal.mint, time.time()) if vol_limit > 0 else None)
+                if vol is not None and vol >= vol_limit:
+                    blocked = f"30-second volatility {vol:.1f}% (limit {vol_limit:g}%)"
+            if blocked is not None:
+                arbitration = Arbitration(
+                    False, 0, (f"copy block: {blocked}",) + arbitration.reasons)
         if proposal.action is TradeAction.REBUY and not any(
             item.get("decision") == "REBUY REVIEW"
             and item.get("token_address") == proposal.mint
@@ -870,13 +913,13 @@ def main() -> None:
             else:
                 result = {"status": "NOT_STARTED", "agents": {}}
         elif args.shadow_once:
-            model: AgentModel | None = HunterRulesModel(fallback=OpenAIProposalModel())
+            model: AgentModel | None = HunterRulesModel()
             result = shadow_once(model, book)
         elif args.shadow_portfolio_sell_once:
             model = OpenAIProposalModel() if _priced_sell_signal(_read_json(os.getenv("PORTFOLIO_SNAPSHOT_PATH", "launch_guard_portfolio.json")).get("signals")) else None
             result = shadow_once(model, book, portfolio_sell_only=True)
         elif args.shadow_core_once:
-            model = HunterRulesModel(fallback=OpenAIProposalModel())
+            model = HunterRulesModel()
             result = shadow_once(model, book, core_only=True)
         elif args.shadow_core_loop:
             book.accounts()

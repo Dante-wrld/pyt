@@ -1,13 +1,19 @@
+import json
+import time
 from types import SimpleNamespace
 
 import pytest
-import json
-import time
-
-from solana_launch_guard.agents import AgentRole
-from solana_launch_guard.agent_cli import build_parser, friendly_api_error, _priced_sell_signal, _solana_opportunity, _snapshot_is_fresh, shadow_once
-from solana_launch_guard.agent_cli import HunterRulesModel
 from solana_launch_guard.agent_capital import CapitalBook
+from solana_launch_guard.agent_cli import (
+    HunterRulesModel,
+    _priced_sell_signal,
+    _snapshot_is_fresh,
+    _solana_opportunity,
+    build_parser,
+    friendly_api_error,
+    shadow_once,
+)
+from solana_launch_guard.agents import AgentRole
 from solana_launch_guard.openai_agents import (
     OpenAIProposalModel,
     ProposalOutput,
@@ -288,58 +294,6 @@ def test_hunter_rules_model_holds_with_no_buy_ready_candidate():
     assert proposal["action"] == "HOLD"
 
 
-def test_hunter_rules_model_delegates_other_roles_to_its_fallback():
-    class FallbackSpy:
-        def __init__(self):
-            self.calls = []
-
-        def propose(self, *, role, context):
-            self.calls.append(role)
-            return {"action": "HOLD", "mint": "", "confidence": 1, "thesis": "fallback"}
-
-    fallback = FallbackSpy()
-    model = HunterRulesModel(fallback=fallback)
-    model.propose(role=AgentRole.PORTFOLIO_MANAGER, context={})
-    model.propose(role=AgentRole.COPY_TRADER, context={})
-    assert fallback.calls == [AgentRole.PORTFOLIO_MANAGER, AgentRole.COPY_TRADER]
-
-
-def test_a_failing_fallback_model_holds_that_role_instead_of_raising():
-    class Broken:
-        def propose(self, *, role, context):
-            raise RuntimeError("You have no credits remaining")
-
-    model = HunterRulesModel(fallback=Broken())
-    proposal = model.propose(role=AgentRole.PORTFOLIO_MANAGER, context={})
-    assert proposal["action"] == "HOLD"
-    assert "credits are exhausted" in proposal["thesis"]
-
-
-def test_a_dead_model_is_skipped_for_the_cooldown_then_retried():
-    """A failing call takes ~20s (client backoff) and that delay made
-    hunter's quote stale; after one failure the model must not be called
-    again until the cooldown passes."""
-    now = [1000.0]
-
-    class Broken:
-        calls = 0
-
-        def propose(self, *, role, context):
-            Broken.calls += 1
-            raise RuntimeError("You have no credits remaining")
-
-    model = HunterRulesModel(fallback=Broken(), clock=lambda: now[0])
-    for _ in range(3):
-        held = model.propose(role=AgentRole.PORTFOLIO_MANAGER, context={})
-        assert held["action"] == "HOLD" and "credits are exhausted" in held["thesis"]
-    assert Broken.calls == 1  # the two later asks never reached the model
-    model.propose(role=AgentRole.COPY_TRADER, context={})
-    assert Broken.calls == 1  # any role shares the same cooldown
-    now[0] += HunterRulesModel.MODEL_COOLDOWN_SECONDS + 1
-    model.propose(role=AgentRole.PORTFOLIO_MANAGER, context={})
-    assert Broken.calls == 2  # retried once the cooldown is over
-
-
 def test_hunter_still_buys_when_the_other_roles_model_is_down(tmp_path, monkeypatch):
     """portfolio-v1 always has context (every holding) and is asked before
     hunter; its model failing used to abort the whole cycle, so hunter never
@@ -367,11 +321,7 @@ def test_hunter_still_buys_when_the_other_roles_model_is_down(tmp_path, monkeypa
     book = CapitalBook(tmp_path / "cap.json")
     book.initialize(30)
 
-    class Broken:
-        def propose(self, *, role, context):
-            raise RuntimeError("You have no credits remaining")
-
-    result = shadow_once(HunterRulesModel(fallback=Broken()), book, core_only=True)
+    result = shadow_once(HunterRulesModel(), book, core_only=True)
     by_id = {a["agent_id"]: a for a in result["agents"]}
     assert by_id["portfolio-v1"]["proposal"]["action"] == "HOLD"
     assert by_id["hunter-v1"]["arbitration"]["approved"] is True
