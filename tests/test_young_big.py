@@ -286,3 +286,37 @@ def test_the_deviation_check_is_off_without_a_refreshed_price(book):
         decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=YOUNG_BIG_AGENT_ID,
         order_usd=10.0, max_token_age_minutes=30, max_entry_deviation_pct=25.0))
     assert result["entry"] is not None
+
+
+def test_a_token_that_just_bounced_is_not_bought_but_unknown_and_flat_ones_are(book):
+    async def fetch(mints):
+        return {}
+
+    def cycle(rise, limit=5.0):
+        return asyncio.run(wide_fresh_cycle(
+            book, _snapshot([_row(12)]), policy=young_big_policy(),
+            decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=YOUNG_BIG_AGENT_ID,
+            order_usd=10.0, max_token_age_minutes=30,
+            prior_rise_check=lambda mint: rise, max_prior_rise_pct=limit))
+
+    assert cycle(24.3)["entry"] is None                      # +24% in the last minute
+    assert not book.load()["agents"][YOUNG_BIG_AGENT_ID]["positions"]
+    assert cycle(5.1)["entry"] is None                       # just over the limit
+    assert cycle(-11.0)["entry"] is not None                 # a dip: bought
+
+
+def test_the_rise_check_never_blocks_when_unknown_or_off(book):
+    async def fetch(mints):
+        return {}
+
+    def run(b, check, limit):
+        return asyncio.run(wide_fresh_cycle(
+            b, _snapshot([_row(12)]), policy=young_big_policy(),
+            decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=YOUNG_BIG_AGENT_ID,
+            order_usd=10.0, max_token_age_minutes=30,
+            prior_rise_check=check, max_prior_rise_pct=limit))
+
+    assert run(book, lambda mint: None, 5.0)["entry"] is not None     # unknown
+    other = YoungBigCapitalBook(book.path.with_name("other.json"))
+    other.initialize(40)
+    assert run(other, lambda mint: 90.0, 0.0)["entry"] is not None    # limit 0 = off

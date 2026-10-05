@@ -19,6 +19,9 @@ next to momentum-take-v1 as the control (same entries, flat +2%, all ages):
   - YOUNG_BIG_MAX_HOLD_SECONDS (default 600): sell whatever is left then.
   - YOUNG_BIG_MAX_ENTRY_DEVIATION_PCT (default 25, 0 = off): skip an entry whose fresh
     Jupiter price is further than this from the board price the signal used.
+  - YOUNG_BIG_MAX_PRIOR_RISE_PCT (default 5, 0 = off): skip a token whose price rose more
+    than this over the last minute (the dead trades were bought after a bounce; unknown
+    never blocks).
   - YOUNG_BIG_INTERVAL_SECONDS (default 15, minimum 15): poll cadence while flat.
   - YOUNG_BIG_FAST_INTERVAL_SECONDS (default 5, minimum 3): cadence while holding.
 
@@ -51,7 +54,13 @@ from collections.abc import Sequence
 
 from .agent_capital import CapitalBook
 from .agents import AgentRole
-from .entry_context import VenueLookup, context_path, lookups_enabled, record_entry
+from .entry_context import (
+    VenueLookup,
+    change_over_last_minute,
+    context_path,
+    lookups_enabled,
+    record_entry,
+)
 from .hunter_shadow_strategy import (
     ShadowRecoveryPolicy,
     paper_rug_block_hours,
@@ -70,6 +79,7 @@ LOGGER = logging.getLogger("solana_launch_guard.young_big")
 
 YOUNG_BIG_AGENT_ID = "young-big-v1"
 DEFAULT_YOUNG_BIG_BOOK = "launch_guard_young_big_capital.json"
+FAST_PRICES_DB = os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
 
 
 class YoungBigCapitalBook(CapitalBook):
@@ -173,6 +183,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                 venue_lookup=venue_lookup,
                 max_entry_deviation_pct=_env_float(
                     "YOUNG_BIG_MAX_ENTRY_DEVIATION_PCT", 25.0),
+                prior_rise_check=lambda mint: change_over_last_minute(
+                    FAST_PRICES_DB, mint, time.time()),
+                max_prior_rise_pct=_env_float("YOUNG_BIG_MAX_PRIOR_RISE_PCT", 5.0),
             ))
             for review in result["exits"]:
                 if "fill" in review:
