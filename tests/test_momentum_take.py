@@ -450,3 +450,41 @@ def test_momentum_take_skips_a_token_that_rugged_after_the_board_quote(book):
     assert not book.load()["agents"][MOMENTUM_TAKE_AGENT_ID]["positions"]
     bought = cycle(0.95)
     assert bought["entry"]["price"] == 0.95
+
+
+# --- volatility filter ---------------------------------------------------------
+
+def test_a_violent_token_is_not_bought_but_calm_and_unknown_ones_are(book):
+    from solana_launch_guard.wide_fresh_shadow import wide_fresh_cycle
+
+    async def fetch(mints):
+        return {}
+
+    def cycle(b, vol, limit=10.0):
+        return asyncio.run(wide_fresh_cycle(
+            b, snapshot([momentum()]), policy=momentum_take_policy(ShadowRecoveryPolicy()),
+            decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=MOMENTUM_TAKE_AGENT_ID,
+            order_usd=10.0, volatility_check=lambda mint: vol, max_volatility_pct=limit))
+
+    assert cycle(book, 25.0)["entry"] is None                       # 30 s volatility 25%
+    assert not book.load()["agents"][MOMENTUM_TAKE_AGENT_ID]["positions"]
+    assert cycle(book, 10.0)["entry"] is None                       # at the limit: skipped
+    assert cycle(book, 3.0)["entry"] is not None                    # calm: bought
+
+
+def test_the_volatility_check_never_blocks_when_unknown_or_off(book, tmp_path):
+    from solana_launch_guard.wide_fresh_shadow import wide_fresh_cycle
+
+    async def fetch(mints):
+        return {}
+
+    def run(b, vol, limit):
+        return asyncio.run(wide_fresh_cycle(
+            b, snapshot([momentum()]), policy=momentum_take_policy(ShadowRecoveryPolicy()),
+            decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=MOMENTUM_TAKE_AGENT_ID,
+            order_usd=10.0, volatility_check=lambda mint: vol, max_volatility_pct=limit))
+
+    assert run(book, None, 10.0)["entry"] is not None               # unknown
+    other = MomentumTakeCapitalBook(tmp_path / "other.json")
+    other.initialize(30)
+    assert run(other, 90.0, 0.0)["entry"] is not None               # limit 0 = off

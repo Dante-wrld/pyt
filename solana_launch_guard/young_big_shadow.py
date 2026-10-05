@@ -22,6 +22,8 @@ next to momentum-take-v1 as the control (same entries, flat +2%, all ages):
   - YOUNG_BIG_MAX_PRIOR_RISE_PCT (default 5, 0 = off): skip a token whose price rose more
     than this over the last minute (the dead trades were bought after a bounce; unknown
     never blocks).
+  - YOUNG_BIG_MAX_VOLATILITY_PCT (default 10, 0 = off): skip a token whose last ~30 s
+    were violent (std dev of its 5-second moves at or above this %); unknown never blocks.
   - YOUNG_BIG_INTERVAL_SECONDS (default 15, minimum 15): poll cadence while flat.
   - YOUNG_BIG_FAST_INTERVAL_SECONDS (default 5, minimum 3): cadence while holding.
 
@@ -59,6 +61,7 @@ from .entry_context import (
     change_over_last_minute,
     context_path,
     lookups_enabled,
+    recent_volatility,
     record_entry,
 )
 from .hunter_shadow_strategy import (
@@ -186,6 +189,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                 prior_rise_check=lambda mint: change_over_last_minute(
                     FAST_PRICES_DB, mint, time.time()),
                 max_prior_rise_pct=_env_float("YOUNG_BIG_MAX_PRIOR_RISE_PCT", 5.0),
+                volatility_check=lambda mint: recent_volatility(
+                    FAST_PRICES_DB, mint, time.time()),
+                max_volatility_pct=_env_float("YOUNG_BIG_MAX_VOLATILITY_PCT", 10.0),
             ))
             for review in result["exits"]:
                 if "fill" in review:

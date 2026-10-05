@@ -197,6 +197,8 @@ async def wide_fresh_cycle(
     max_entry_deviation_pct: float = 0.0,
     prior_rise_check: Callable[[str], float | None] | None = None,
     max_prior_rise_pct: float = 0.0,
+    volatility_check: Callable[[str], float | None] | None = None,
+    max_volatility_pct: float = 0.0,
 ) -> dict[str, Any]:
     """Same as wide_shadow.wide_cycle, plus the fresh-setup re-entry gate on
     top of the shared re-entry rule. `agent_id` lets another paper book
@@ -310,6 +312,17 @@ async def wide_fresh_cycle(
                     continue
                 kept.append(item)
             ready = kept
+        if ready and volatility_check is not None and max_volatility_pct > 0:
+            calm = []
+            for item in ready:
+                vol = volatility_check(str(item[0]["mint"]))
+                if vol is not None and vol >= max_volatility_pct:
+                    LOGGER.info(
+                        "wide-fresh: skipped %s: 30-second volatility %.1f%% "
+                        "(limit %g%%)", str(item[0]["mint"])[:8], vol, max_volatility_pct)
+                    continue
+                calm.append(item)
+            ready = calm
         if ready:
             ready.sort(key=lambda item: -float(item[0].get("signal_score") or 0))
             venues: dict[str, str | None] = {}

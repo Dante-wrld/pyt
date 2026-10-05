@@ -26,6 +26,8 @@ capital book, with two exit changes applied only here:
     peak, or when the gain slips to MOMENTUM_TAKE_YOUNG_FLOOR_PCT (1.2, about the
     round-trip cost) so a reversal is sold before it becomes a loss (see ShadowRecoveryPolicy.young_*).
   - MOMENTUM_TAKE_MAX_TOKEN_AGE_MINUTES (default 0 = off): skip tokens this old or older.
+  - MOMENTUM_TAKE_MAX_VOLATILITY_PCT (default 10, 0 = off): skip a token whose last ~30 s
+    were violent (std dev of its 5-second moves at or above this %); unknown never blocks.
   - MOMENTUM_TAKE_INTERVAL_SECONDS (default 15, the minimum): poll cadence while flat.
 
 Prices: like young-big-v1, a held position is priced from Jupiter (updates every
@@ -56,7 +58,13 @@ from collections.abc import Sequence
 
 from .agent_capital import CapitalBook
 from .agents import AgentRole
-from .entry_context import VenueLookup, context_path, lookups_enabled, record_entry
+from .entry_context import (
+    VenueLookup,
+    context_path,
+    lookups_enabled,
+    recent_volatility,
+    record_entry,
+)
 from .hunter_shadow_strategy import (
     ShadowRecoveryPolicy,
     paper_min_token_age_minutes,
@@ -76,6 +84,7 @@ LOGGER = logging.getLogger("solana_launch_guard.momentum_take")
 MOMENTUM_TAKE_AGENT_ID = "momentum-take-v1"
 DEFAULT_MOMENTUM_TAKE_BOOK = "launch_guard_momentum_take_capital.json"
 DEFAULT_MOMENTUM_TAKE_DECISIONS = ("MOMENTUM BUY",)
+FAST_PRICES_DB = os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
 
 
 def _env_float(name: str, default: float) -> float:
@@ -243,6 +252,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                     refresh_entry_price=jupiter.entry_price,
                     max_entry_deviation_pct=_env_float(
                         "MOMENTUM_TAKE_MAX_ENTRY_DEVIATION_PCT", 25.0),
+                    volatility_check=lambda mint: recent_volatility(
+                        FAST_PRICES_DB, mint, time.time()),
+                    max_volatility_pct=_env_float(
+                        "MOMENTUM_TAKE_MAX_VOLATILITY_PCT", 10.0),
                 )
             )
             for review in result["exits"]:

@@ -7,12 +7,13 @@ import time
 
 import pytest
 from solana_launch_guard.entry_context import (
-    change_over_last_minute,
-    latest_volume_m5,
     VenueLookup,
+    change_over_last_minute,
     first_seen_minutes,
     is_graduated,
+    latest_volume_m5,
     pick_preferring_graduated,
+    recent_volatility,
     record_entry,
     venue_rank,
 )
@@ -221,3 +222,29 @@ def test_record_entry_includes_the_two_new_fields(tmp_path):
                            db_path=tmp_path / "none.db", fast_db_path=tmp_path / "none2.db",
                            now=now)
     assert missing["chg_60s_pct"] is None and missing["volume_m5_usd"] is None
+
+
+def test_recent_volatility(tmp_path):
+    now = 10_000.0
+    db = tmp_path / "fast.db"
+    calm = [(now - 30 + 5 * i, "CALM", 1.0 + 0.001 * (i % 2)) for i in range(7)]
+    wild = [(now - 30 + 5 * i, "WILD", p) for i, p in enumerate(
+        [1.0, 1.2, 0.9, 1.25, 0.8, 1.1, 0.7])]
+    few = [(now - 10, "FEW", 1.0), (now - 5, "FEW", 1.5)]
+    _fast_db(db, calm + wild + few)
+    assert recent_volatility(db, "CALM", now) < 0.5
+    assert recent_volatility(db, "WILD", now) > 15
+    assert recent_volatility(db, "FEW", now) is None             # under 5 readings: unknown
+    assert recent_volatility(db, "NOPE", now) is None
+    assert recent_volatility(tmp_path / "missing.db", "WILD", now) is None
+    assert recent_volatility(db, "WILD", now + 600) is None       # nothing in that window
+
+
+def test_record_entry_includes_the_volatility(tmp_path):
+    now = time.time()
+    fast = tmp_path / "fast.db"
+    _fast_db(fast, [(now - 30 + 5 * i, "A", p) for i, p in enumerate(
+        [1.0, 1.3, 0.9, 1.2, 0.8, 1.1, 0.7])])
+    line = record_entry(tmp_path / "ctx.jsonl", "momentum-take-v1", {"mint": "A"},
+                        db_path=tmp_path / "none.db", fast_db_path=fast, now=now)
+    assert line["vol_30s_pct"] is not None and line["vol_30s_pct"] > 15

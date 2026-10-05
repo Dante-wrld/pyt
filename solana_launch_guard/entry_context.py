@@ -163,6 +163,35 @@ def change_over_last_minute(
         return None
 
 
+def recent_volatility(
+    fast_db_path: str | Path, mint: str, now: float, *, window_seconds: float = 40.0,
+    steps: int = 6,
+) -> float | None:
+    """Standard deviation (in %) of the last `steps` price-to-price moves in the
+    `window_seconds` before `now`, from the fast Jupiter recorder, or None when
+    the recorder has under 5 readings in that window (it only stores a reading
+    when the price changes, so a token with no readings is flat - unknown here
+    never blocks). Across 35,692 five-second steps of young tokens the next
+    step was a 15%+ crash 0.8% of the time at under 1% volatility and 8.9% at
+    over 10%."""
+    try:
+        connection = _read_only(fast_db_path)
+        try:
+            rows = connection.execute(
+                "SELECT at, price FROM jup_prices WHERE mint = ? AND at BETWEEN ? AND ? "
+                "ORDER BY at", (mint, now - window_seconds, now + 1)).fetchall()
+        finally:
+            connection.close()
+    except (sqlite3.Error, OSError):
+        return None
+    rows = rows[-(steps + 1):]
+    if len(rows) < 5 or any(price <= 0 for _, price in rows):
+        return None
+    moves = [(rows[i][1] / rows[i - 1][1] - 1) * 100 for i in range(1, len(rows))]
+    mean = sum(moves) / len(moves)
+    return (sum((m - mean) ** 2 for m in moves) / len(moves)) ** 0.5
+
+
 def latest_volume_m5(db_path: str | Path, mint: str, now: float) -> float | None:
     """The board's latest 5-minute volume for this mint (board_samples), if it
     was sampled within the last 2 minutes."""
@@ -208,6 +237,8 @@ def record_entry(
             change_over_last_minute(fast_db_path, str(entry.get("mint")), at)),
         "volume_m5_usd": (lambda v: None if v is None else round(v))(
             latest_volume_m5(db_path, str(entry.get("mint")), at)),
+        "vol_30s_pct": (lambda v: None if v is None else round(v, 1))(
+            recent_volatility(fast_db_path, str(entry.get("mint")), at)),
     }
     try:
         with Path(path).open("a", encoding="utf-8") as handle:
