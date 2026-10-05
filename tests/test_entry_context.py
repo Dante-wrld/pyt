@@ -7,6 +7,8 @@ import time
 
 import pytest
 from solana_launch_guard.entry_context import (
+    change_over_last_minute,
+    latest_volume_m5,
     VenueLookup,
     first_seen_minutes,
     is_graduated,
@@ -153,3 +155,69 @@ def test_without_a_lookup_the_highest_score_is_bought_as_before(tmp_path):
         policy=young_big_policy(), decisions=("MOMENTUM BUY",), fetch_quotes=fetch,
         agent_id=YOUNG_BIG_AGENT_ID, order_usd=10.0, max_token_age_minutes=30))
     assert result["entry"]["mint"] == "C" * 44 and result["entry"]["venue"] is None
+
+
+def _fast_db(path, rows):
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE jup_prices (at REAL, latency_ms REAL, mint TEXT, "
+                       "price REAL, block_id INT)")
+    connection.executemany("INSERT INTO jup_prices VALUES (?,?,?,?,NULL)",
+                           [(at, 50.0, mint, price) for at, mint, price in rows])
+    connection.commit()
+    connection.close()
+
+
+def test_change_over_the_last_minute(tmp_path):
+    now = 10_000.0
+    db = tmp_path / "fast.db"
+    _fast_db(db, [(now - 100, "A", 1.00), (now - 62, "A", 1.00), (now - 30, "A", 1.05),
+                  (now - 3, "A", 1.10), (now - 2, "STALE", 1.0), (now - 90, "STALE", 1.0)])
+    assert change_over_last_minute(db, "A", now) == pytest.approx(10.0)
+    assert change_over_last_minute(db, "NOPE", now) is None
+    assert change_over_last_minute(tmp_path / "missing.db", "A", now) is None
+    # latest reading older than 20 s: not a fresh enough reading
+    assert change_over_last_minute(db, "A", now + 30) is None
+    # a reading far older than the window start is not used as "a minute ago"
+    _fast_db(tmp_path / "old.db", [(now - 400, "B", 1.0), (now - 3, "B", 1.2)])
+    assert change_over_last_minute(tmp_path / "old.db", "B", now) is None
+
+
+def test_latest_volume_m5(tmp_path):
+    now = 10_000.0
+    db = tmp_path / "lg.db"
+    connection = sqlite3.connect(db)
+    connection.execute("CREATE TABLE board_samples (at REAL, chain TEXT, mint TEXT, "
+                       "price REAL, volume_m5_usd REAL, buys_m5 INT, sells_m5 INT, "
+                       "liquidity_usd REAL)")
+    connection.executemany(
+        "INSERT INTO board_samples VALUES (?, 'solana', ?, 1.0, ?, 1, 1, 1000)",
+        [(now - 200, "A", 111.0), (now - 40, "A", 267_000.4), (now - 500, "OLD", 5.0)])
+    connection.commit()
+    connection.close()
+    assert latest_volume_m5(db, "A", now) == pytest.approx(267_000.4)
+    assert latest_volume_m5(db, "OLD", now) is None           # sampled too long ago
+    assert latest_volume_m5(db, "NOPE", now) is None
+    assert latest_volume_m5(tmp_path / "missing.db", "A", now) is None
+
+
+def test_record_entry_includes_the_two_new_fields(tmp_path):
+    now = time.time()
+    fast = tmp_path / "fast.db"
+    _fast_db(fast, [(now - 61, "A", 1.0), (now - 2, "A", 1.09)])
+    board = tmp_path / "lg.db"
+    connection = sqlite3.connect(board)
+    connection.execute("CREATE TABLE board_samples (at REAL, chain TEXT, mint TEXT, "
+                       "price REAL, volume_m5_usd REAL, buys_m5 INT, sells_m5 INT, "
+                       "liquidity_usd REAL)")
+    connection.execute("INSERT INTO board_samples VALUES (?, 'solana', 'A', 1.0, "
+                       "152000.0, 1, 1, 1000)", (now - 20,))
+    connection.commit()
+    connection.close()
+    line = record_entry(tmp_path / "ctx.jsonl", "young-big-v1", {"mint": "A"},
+                        db_path=board, fast_db_path=fast, now=now)
+    assert line["chg_60s_pct"] == pytest.approx(9.0, abs=0.1)
+    assert line["volume_m5_usd"] == 152000
+    missing = record_entry(tmp_path / "ctx.jsonl", "x", {"mint": "B"},
+                           db_path=tmp_path / "none.db", fast_db_path=tmp_path / "none2.db",
+                           now=now)
+    assert missing["chg_60s_pct"] is None and missing["volume_m5_usd"] is None

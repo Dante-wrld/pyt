@@ -131,9 +131,61 @@ def first_seen_minutes(db_path: str | Path, mint: str, now: float) -> float | No
         return None
 
 
+def _read_only(path: str | Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True,
+                           timeout=5)
+
+
+def change_over_last_minute(
+    fast_db_path: str | Path, mint: str, now: float, *, seconds: float = 60.0,
+) -> float | None:
+    """% price change over the `seconds` before `now`, from the fast Jupiter
+    recorder (launch_guard_fast_prices.db). Needs a reading within 20 s of now
+    and one from at most 2 minutes before the start of the window; None
+    otherwise (the recorder not running, or the token not being recorded yet)."""
+    try:
+        connection = _read_only(fast_db_path)
+        try:
+            latest = connection.execute(
+                "SELECT at, price FROM jup_prices WHERE mint = ? AND at <= ? "
+                "ORDER BY at DESC LIMIT 1", (mint, now + 2)).fetchone()
+            then = connection.execute(
+                "SELECT at, price FROM jup_prices WHERE mint = ? AND at <= ? "
+                "ORDER BY at DESC LIMIT 1", (mint, now - seconds)).fetchone()
+        finally:
+            connection.close()
+        if not latest or not then or latest[1] <= 0 or then[1] <= 0:
+            return None
+        if now - latest[0] > 20 or (now - seconds) - then[0] > 120:
+            return None
+        return (latest[1] / then[1] - 1) * 100
+    except (sqlite3.Error, OSError):
+        return None
+
+
+def latest_volume_m5(db_path: str | Path, mint: str, now: float) -> float | None:
+    """The board's latest 5-minute volume for this mint (board_samples), if it
+    was sampled within the last 2 minutes."""
+    try:
+        connection = _read_only(db_path)
+        try:
+            row = connection.execute(
+                "SELECT at, volume_m5_usd FROM board_samples WHERE mint = ? "
+                "AND at <= ? ORDER BY at DESC LIMIT 1", (mint, now + 5)).fetchone()
+        finally:
+            connection.close()
+        if not row or now - row[0] > 120:
+            return None
+        return float(row[1])
+    except (sqlite3.Error, OSError, TypeError, ValueError):
+        return None
+
+
 def record_entry(
     path: str | Path, agent_id: str, entry: dict[str, Any], *,
-    db_path: str | Path = "launch_guard.db", now: float | None = None,
+    db_path: str | Path = "launch_guard.db",
+    fast_db_path: str | Path = "launch_guard_fast_prices.db",
+    now: float | None = None,
 ) -> dict[str, Any]:
     """Append one line describing this entry and return it."""
     at = time.time() if now is None else now
@@ -150,6 +202,12 @@ def record_entry(
         "pair_age_min": None if pair_age is None else round(pair_age, 1),
         "first_seen_min": (lambda v: None if v is None else round(v, 1))(
             first_seen_minutes(db_path, str(entry.get("mint")), at)),
+        # The two entry features the dead trades shared (price rising into the
+        # entry, and heavy volume); logged to watch before filtering on them.
+        "chg_60s_pct": (lambda v: None if v is None else round(v, 1))(
+            change_over_last_minute(fast_db_path, str(entry.get("mint")), at)),
+        "volume_m5_usd": (lambda v: None if v is None else round(v))(
+            latest_volume_m5(db_path, str(entry.get("mint")), at)),
     }
     try:
         with Path(path).open("a", encoding="utf-8") as handle:
