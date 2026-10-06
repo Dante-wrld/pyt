@@ -26,7 +26,8 @@ Position size: $10 per trade (hunter-v1 $5). The wide/young/momentum books charg
 1. actual results per book (dollar totals use `realized_pnl_usd` and match `books_summary.json`),
 2. a grid of take-profit levels (+2/+5/+8/+15/+30%, stop -10%, 1.2% cost) replayed on the 5-second entries,
 3. results split by 30-second volatility before entry (replay vs what the books actually got),
-4. results split by entry price vs the prior ~35 s median.
+4. results split by entry price vs the prior ~35 s median,
+5. hunter-v1: would selling at once on an X% fall from a +20% peak (no sell-pressure confirmation) have beaten the actual exits?
 Replay returns use the first price sample that crosses the take, stop or max-hold line, so gaps through a stop are captured at the sampled price, not the stop level. Sections 3-4 dollar figures assume $10 per trade.
 
 ## Not included
