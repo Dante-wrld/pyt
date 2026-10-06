@@ -74,3 +74,12 @@ def _no_live_jupiter_in_the_shadow_loop(monkeypatch):
     """The shadow loop asks Jupiter for copy-v1's fresh prices; tests stay offline
     and the few that cover it turn it on with a fake."""
     monkeypatch.setenv("COPY_RULE_FRESH_PRICE", "0")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_context_logs(tmp_path, monkeypatch):
+    """The copy monitor and the paper books append context lines to jsonl files in
+    the repo root by default; tests must never write fake rows into the live ones."""
+    monkeypatch.setenv("LEADER_ENTRY_LOG_PATH", str(tmp_path / "leader_entries.jsonl"))
+    monkeypatch.setenv("EXIT_CONTEXT_PATH", str(tmp_path / "exit_context.jsonl"))
+    monkeypatch.setenv("ENTRY_CONTEXT_PATH", str(tmp_path / "entry_context.jsonl"))
