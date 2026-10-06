@@ -32,6 +32,7 @@ LOGGER = logging.getLogger("solana_launch_guard.entry_context")
 
 DEFAULT_CONTEXT_PATH = "launch_guard_entry_context.jsonl"
 DEFAULT_EXIT_CONTEXT_PATH = "launch_guard_exit_context.jsonl"
+DEFAULT_LEADER_ENTRY_PATH = "launch_guard_leader_entries.jsonl"
 DEXSCREENER_BATCH_URL = "https://api.dexscreener.com/tokens/v1/solana/"
 CURVE_VENUES = frozenset({"pumpfun"})
 
@@ -285,6 +286,57 @@ def context_path() -> str:
     import os
 
     return os.getenv("ENTRY_CONTEXT_PATH", DEFAULT_CONTEXT_PATH)
+
+
+def leader_entry_path() -> str:
+    import os
+
+    return os.getenv("LEADER_ENTRY_LOG_PATH", DEFAULT_LEADER_ENTRY_PATH)
+
+
+def record_leader_entry(
+    path: str | Path, leader: str, trade: Any, quote: Any, *,
+    spent_usd: float = 0.0, now: float | None = None,
+) -> dict[str, Any]:
+    """Append one line describing the market a leader bought into, from the quote
+    the copy monitor already fetched for that trade (no extra API call): pair age,
+    liquidity, market cap, the 5-minute price move, volume and trade counts, the
+    leader's size and its fill price against the quote. Never raises."""
+    at = time.time() if now is None else now
+    created = getattr(quote, "pair_created_at_ms", None) if quote else None
+    tokens = float(getattr(trade, "token_delta", 0) or 0)
+    fill = spent_usd / tokens if spent_usd > 0 and tokens > 0 else None
+    price = getattr(quote, "price_usd", None) if quote else None
+
+    def rounded(value: Any, digits: int = 1) -> Any:
+        return None if value is None else round(float(value), digits)
+
+    line = {
+        "at": datetime.fromtimestamp(at).astimezone().isoformat(timespec="seconds"),
+        "leader": leader, "mint": getattr(trade, "mint", None),
+        "symbol": getattr(quote, "symbol", None) if quote else None,
+        "spent_usd": rounded(spent_usd, 2) if spent_usd else None,
+        "fill_price_usd": fill, "quote_price_usd": price,
+        "fill_vs_quote_pct": (rounded((fill / price - 1) * 100) if fill and price else None),
+        "pair_age_min": (rounded((at * 1000 - float(created)) / 60_000)
+                         if isinstance(created, (int, float)) and created > 0 else None),
+        "liquidity_usd": rounded(getattr(quote, "liquidity_usd", None), 0) if quote else None,
+        "market_cap_usd": rounded(getattr(quote, "market_cap_usd", None), 0) if quote else None,
+        "change_m5_pct": rounded(getattr(quote, "price_change_m5_pct", None)) if quote else None,
+        "volume_m5_usd": rounded(getattr(quote, "volume_m5_usd", None), 0) if quote else None,
+        "volume_h1_usd": rounded(getattr(quote, "volume_h1_usd", None), 0) if quote else None,
+        "volume_h24_usd": rounded(getattr(quote, "volume_h24_usd", None), 0) if quote else None,
+        "buys_m5": getattr(quote, "buys_m5", None) if quote else None,
+        "sells_m5": getattr(quote, "sells_m5", None) if quote else None,
+        "buys_h1": getattr(quote, "buys_h1", None) if quote else None,
+        "sells_h1": getattr(quote, "sells_h1", None) if quote else None,
+    }
+    try:
+        with Path(path).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(line) + "\n")
+    except OSError as exc:
+        LOGGER.warning("leader entry not written: %s", exc)
+    return line
 
 
 def exit_context_path() -> str:

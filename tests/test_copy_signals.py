@@ -234,3 +234,43 @@ def test_env_default_includes_both_leader_sources(monkeypatch):
     monkeypatch.delenv("ENTRY_SHADOW_ONLY_SOURCES", raising=False)
     profile = StrategyProfile.from_env()
     assert set(profile.entry_shadow_only_sources) == {"leader-held", "leader-copy"}
+
+
+def test_a_leader_buy_writes_its_market_context(tmp_path, monkeypatch):
+    log = tmp_path / "leader_entries.jsonl"
+    monkeypatch.setenv("LEADER_ENTRY_LOG_PATH", str(log))
+    monkeypatch.setenv("COPY_SIGNAL_MIN_USD", "50")
+    store, guard = _guard(tmp_path, copyfomo_leader_wallets=(("ryantrost", B),))
+    guard.oracle = FakeOracle({A: quote(A, price=2.0)})
+    trade = WalletTrade(wallet=B, signature="s-ctx", slot=1, mint=A, side="BUY",
+                        token_delta=100.0, native_sol_delta=0.0, usdc_delta=-210.0)
+    asyncio.run(guard.handle_copyfomo_solana_trade(trade))
+    row = json.loads(log.read_text().splitlines()[0])
+    assert row["leader"] == "ryantrost" and row["mint"] == A
+    assert row["spent_usd"] == 210.0 and row["fill_price_usd"] == pytest.approx(2.1)
+    assert row["fill_vs_quote_pct"] == pytest.approx(5.0)
+    assert row["liquidity_usd"] is not None
+    store.close()
+
+
+def test_a_leader_buy_with_no_quote_is_still_logged(tmp_path, monkeypatch):
+    log = tmp_path / "leader_entries.jsonl"
+    monkeypatch.setenv("LEADER_ENTRY_LOG_PATH", str(log))
+    store, guard = _guard(tmp_path, copyfomo_leader_wallets=(("ryantrost", B),))
+    guard.oracle = FakeOracle({A: None})
+    trade = WalletTrade(wallet=B, signature="s-nq", slot=1, mint=A, side="BUY",
+                        token_delta=50.0, native_sol_delta=0.0, usdc_delta=None)
+    asyncio.run(guard.handle_copyfomo_solana_trade(trade))
+    row = json.loads(log.read_text().splitlines()[0])
+    assert row["symbol"] is None and row["liquidity_usd"] is None and row["spent_usd"] is None
+    store.close()
+
+
+def test_a_leader_sell_or_an_unwatched_buy_is_not_logged(tmp_path, monkeypatch):
+    log = tmp_path / "leader_entries.jsonl"
+    monkeypatch.setenv("LEADER_ENTRY_LOG_PATH", str(log))
+    store, guard = _guard(tmp_path, copyfomo_leader_wallets=(("ryantrost", B),))
+    guard.oracle = FakeOracle({A: quote(A, price=2.0)})
+    asyncio.run(guard.handle_copyfomo_solana_trade(_buy("someone-else", A, 10)))
+    assert not log.exists()
+    store.close()

@@ -16,6 +16,7 @@ import asyncio
 import logging
 from typing import Any
 
+from .entry_context import leader_entry_path, record_leader_entry
 from .launch_guard_state import LaunchGuardState
 from .multichain import EvmRpc, EvmTransfer, EvmWalletWatcher
 from .wallet import SolanaRpc, WalletTrade, WalletWatcher
@@ -69,6 +70,8 @@ class CopyFomoMonitorMixin(LaunchGuardState):
                 usd_value = spent
             if not price_usd and spent > 0 and trade.token_delta > 0:
                 price_usd = spent / trade.token_delta
+            # What each leader bought into, to read its entry rule later.
+            record_leader_entry(leader_entry_path(), leader, trade, quote, spent_usd=spent)
             self.record_leader_buy(
                 leader, trade.wallet, trade.mint, price_usd, usd_value,
             )
