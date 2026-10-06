@@ -69,8 +69,10 @@ LOGGER = logging.getLogger("solana_launch_guard.young_trail")
 
 TRAIL_AGENT_ID = "young-trail-v1"
 DIP_AGENT_ID = "young-dip-v1"
+STEP_AGENT_ID = "young-step-v1"
 DEFAULT_TRAIL_BOOK = "launch_guard_young_trail_capital.json"
 DEFAULT_DIP_BOOK = "launch_guard_young_dip_capital.json"
+DEFAULT_STEP_BOOK = "launch_guard_young_step_capital.json"
 FAST_PRICES_DB = os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
 
 
@@ -84,6 +86,31 @@ class YoungDipCapitalBook(CapitalBook):
     AGENTS: tuple[tuple[str, AgentRole], ...] = (
         (DIP_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
     )
+
+
+class YoungStepCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (STEP_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
+def young_step_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
+    """young-big's entries with no take-profit and the step ladder instead: every
+    YOUNG_STEP_PCT (default 15) the peak climbs above the last earned level, that level
+    is banked and the exit floor is it less YOUNG_STEP_GIVEBACK_PCT (default 10). The
+    hard stop still guards the trade before the first level. YOUNG_STEP_MAX_HOLD_SECONDS
+    (default 900, the 15 minutes the replay covered) ends a stalled trade."""
+    step = _env_float("YOUNG_STEP_PCT", 15.0)
+    giveback = _env_float("YOUNG_STEP_GIVEBACK_PCT", 10.0)
+    hold = _env_float("YOUNG_STEP_MAX_HOLD_SECONDS", 900.0)
+    if step <= 0 or not 0 < giveback < 100 or hold <= 0:
+        raise ValueError(
+            "YOUNG_STEP_PCT must be positive, YOUNG_STEP_GIVEBACK_PCT between 0 and 100 "
+            "and YOUNG_STEP_MAX_HOLD_SECONDS positive")
+    return dataclasses.replace(
+        young_big_policy(base), early_take_pct=0.0, max_hold_seconds=hold,
+        stagnation_window_seconds=max(hold * 2, 1800.0),
+        step_ratchet_pct=step, step_giveback_pct=giveback)
 
 
 def young_trail_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
@@ -112,7 +139,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         prog="launch-guard-young-trail",
         description="young-trail-v1 / young-dip-v1: paper-only young-big variants "
         "(never trades real money)")
-    parser.add_argument("--variant", choices=("trail", "dip"), required=True)
+    parser.add_argument("--variant", choices=("trail", "dip", "step"), required=True)
     parser.add_argument("--book", default=None)
     parser.add_argument(
         "--interval", type=float,
@@ -125,18 +152,21 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     dip = args.variant == "dip"
-    agent_id = DIP_AGENT_ID if dip else TRAIL_AGENT_ID
+    step = args.variant == "step"
+    agent_id = (DIP_AGENT_ID if dip else STEP_AGENT_ID if step else TRAIL_AGENT_ID)
     book_path = args.book or (
         os.getenv("YOUNG_DIP_BOOK_PATH", DEFAULT_DIP_BOOK) if dip
+        else os.getenv("YOUNG_STEP_BOOK_PATH", DEFAULT_STEP_BOOK) if step
         else os.getenv("YOUNG_TRAIL_BOOK_PATH", DEFAULT_TRAIL_BOOK))
-    book = (YoungDipCapitalBook if dip else YoungTrailCapitalBook)(book_path)
+    book = (YoungDipCapitalBook if dip else YoungStepCapitalBook if step
+            else YoungTrailCapitalBook)(book_path)
     book.initialize(40)  # four $10 positions, as young-big-v1
     if args.status:
         payload = book.load() or {}
         open_positions = payload.get("agents", {}).get(agent_id, {}).get("positions", {})
         print(json.dumps({**book.performance(agent_id), "open": open_positions}, indent=2))
         return
-    policy = young_trail_policy()
+    policy = young_step_policy() if step else young_trail_policy()
     max_age = young_big_max_token_age_minutes()
     order_usd = paper_order_usd()
     jupiter = JupiterQuotes()
@@ -147,12 +177,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     max_change = young_dip_max_prior_change_pct() if dip else None
     snapshot_path = os.getenv(
         "RECOMMENDATION_SNAPSHOT_PATH", "launch_guard_recommendations.json")
+    exit_text = (
+        f"step ladder every +{policy.step_ratchet_pct:g}% with a {policy.step_giveback_pct:g}% "
+        f"floor (no take)" if step else
+        f"take +{policy.early_take_pct:g}%, ratchet {policy.ratchet_trail_pct:g} points behind "
+        f"the peak once +{policy.ratchet_arm_pct:g}%")
     LOGGER.warning(
-        "%s (paper only): %s on tokens under %g min, take +%g%%, stop -%g%%, hold %gs, "
-        "ratchet %g points behind the peak once +%g%%%s, %d open positions max",
-        agent_id, ", ".join(decisions), max_age, policy.early_take_pct,
-        policy.stop_loss_pct, policy.max_hold_seconds, policy.ratchet_trail_pct,
-        policy.ratchet_arm_pct,
+        "%s (paper only): %s on tokens under %g min, stop -%g%%, hold %gs, %s%s, "
+        "%d open positions max",
+        agent_id, ", ".join(decisions), max_age, policy.stop_loss_pct,
+        policy.max_hold_seconds, exit_text,
         f", dip entry (last minute <= {max_change:g}%)" if max_change is not None else "",
         max_open)
     while True:

@@ -345,6 +345,16 @@ class ShadowRecoveryPolicy:
     # loss or a small win. Measured in points of the entry price, as the replay was.
     ratchet_arm_pct: float = 0.0
     ratchet_trail_pct: float = 0.0
+    # Step ladder (young-step-v1 only; off while step_ratchet_pct is 0; set via
+    # dataclasses.replace). Every time the peak climbs another step_ratchet_pct
+    # above the LAST earned level (compounding: 1.15, 1.32, 1.52 ... of the entry
+    # price for 15), that level becomes the base and the exit floor is the base less
+    # step_giveback_pct. The base never moves back, entry_price is untouched, and a
+    # price at or under the floor exits at once with no flow confirmation. Before the
+    # first level the hard stop is the only protection. There is no take-profit, so a
+    # runner keeps climbing the ladder.
+    step_ratchet_pct: float = 0.0
+    step_giveback_pct: float = 0.0
     stagnation_window_seconds: float = 300.0
     stagnation_min_gain_pct: float = 3.0
     require_medium_risk: bool = True
@@ -667,6 +677,24 @@ def assess_exit(
         reasons.append(
             f"hard stop: {gain:+.2f}% breaches the -{policy.stop_loss_pct:.0f}% "
             "loss limit; no flow confirmation required"
+        )
+    elif (
+        policy.step_ratchet_pct > 0
+        and not principal_recovered
+        and peak > entry
+        and (peak / entry) >= 1 + policy.step_ratchet_pct / 100
+        and price <= entry * (1 + policy.step_ratchet_pct / 100) ** math.floor(
+            math.log(peak / entry) / math.log(1 + policy.step_ratchet_pct / 100) + 1e-12
+        ) * (1 - policy.step_giveback_pct / 100)
+    ):
+        level = math.floor(
+            math.log(peak / entry) / math.log(1 + policy.step_ratchet_pct / 100) + 1e-12)
+        base = entry * (1 + policy.step_ratchet_pct / 100) ** level
+        state = "EXIT"
+        reasons.append(
+            f"step ladder: peak {peak_gain:+.2f}% earned level {level} "
+            f"({(base / entry - 1) * 100:+.1f}%); now {gain:+.2f}% is under its "
+            f"{policy.step_giveback_pct:g}% floor ({(base * (1 - policy.step_giveback_pct / 100) / entry - 1) * 100:+.1f}%)"
         )
     elif young_armed and not principal_recovered and (
         drawdown >= policy.young_trail_pct or gain <= policy.young_floor_pct
