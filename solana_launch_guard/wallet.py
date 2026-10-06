@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import ssl
 import time
 import urllib.error
@@ -228,21 +229,41 @@ class SolanaRpc:
             raise TransactionSimulationFailed(f"Solana transaction simulation failed: {detail}")
         return value
 
+    # The highest transaction version we ask the node to return. It used to be a
+    # fixed 0, and a node answers a version-1 transaction with the error
+    # "Transaction version (1) is not supported by the requesting client", which
+    # looked like "not found" and dropped the trade for good (14 of 16 recent
+    # transactions of one leader). The error names the version it wants, so a
+    # newer version is picked up automatically and remembered.
+    max_transaction_version = 1
+
     def _get_transaction_sync(self, signature: str) -> dict[str, Any] | None:
-        result = self._request(
-            "getTransaction",
-            [
-                signature,
-                {
-                    "encoding": "jsonParsed",
-                    "commitment": "confirmed",
-                    "maxSupportedTransactionVersion": 0,
-                },
-            ],
-        )
-        return result if isinstance(result, dict) else None
+        for _ in range(3):
+            result, error = self._call(
+                "getTransaction",
+                [
+                    signature,
+                    {
+                        "encoding": "jsonParsed",
+                        "commitment": "confirmed",
+                        "maxSupportedTransactionVersion": self.max_transaction_version,
+                    },
+                ],
+            )
+            if isinstance(result, dict):
+                return result
+            wanted = _version_from_error(error)
+            if wanted is None or wanted <= self.max_transaction_version:
+                return None
+            self.max_transaction_version = wanted
+        return None
 
     def _request(self, method: str, params: list[Any]) -> Any:
+        return self._call(method, params)[0]
+
+    def _call(self, method: str, params: list[Any]) -> tuple[Any, str | None]:
+        """(result, error message): the message is None unless the node answered
+        with a JSON-RPC error."""
         self._request_id += 1
         body = json.dumps(
             {
@@ -267,10 +288,22 @@ class SolanaRpc:
             ) as response:
                 payload = json.load(response)
         except (OSError, ValueError, urllib.error.URLError):
-            return None
-        if not isinstance(payload, dict) or payload.get("error"):
-            return None
-        return payload.get("result")
+            return None, None
+        if not isinstance(payload, dict):
+            return None, None
+        error = payload.get("error")
+        if error:
+            message = error.get("message") if isinstance(error, dict) else str(error)
+            return None, str(message)
+        return payload.get("result"), None
+
+
+def _version_from_error(error: str | None) -> int | None:
+    """The maxSupportedTransactionVersion a node asks for in its error message."""
+    if not error or "version" not in error.lower():
+        return None
+    match = re.search(r'maxSupportedTransactionVersion"?\s*:\s*(\d+)', error)
+    return int(match.group(1)) if match else None
 
 
 def _token_amount(item: dict[str, Any]) -> Decimal | None:

@@ -135,3 +135,57 @@ def test_a_missed_signature_ends_up_delivered(monkeypatch):
     asyncio.run(watcher.reconcile_once())
     asyncio.run(watcher.retry_due())
     assert len(trades) == 1 and watcher._pending == {}
+
+
+# --- transaction version -----------------------------------------------------------
+
+def test_the_node_is_asked_for_version_one_transactions_by_default():
+    from solana_launch_guard.wallet import SolanaRpc
+
+    rpc = SolanaRpc("https://example.invalid")
+    sent = []
+
+    def fake_call(method, params):
+        sent.append(params[1]["maxSupportedTransactionVersion"])
+        return {"meta": {}}, None
+
+    rpc._call = fake_call  # type: ignore[method-assign]
+    assert rpc._get_transaction_sync("sig") == {"meta": {}}
+    assert sent == [1]
+
+
+def test_a_newer_version_named_in_the_error_is_adopted_and_remembered():
+    from solana_launch_guard.wallet import SolanaRpc
+
+    rpc = SolanaRpc("https://example.invalid")
+    sent = []
+    message = ('Transaction version (2) is not supported by the requesting client. Please '
+               'try the request again with the following configuration parameter: '
+               '"maxSupportedTransactionVersion": 2')
+
+    def fake_call(method, params):
+        version = params[1]["maxSupportedTransactionVersion"]
+        sent.append(version)
+        return (None, message) if version < 2 else ({"ok": True}, None)
+
+    rpc._call = fake_call  # type: ignore[method-assign]
+    assert rpc._get_transaction_sync("sig") == {"ok": True}
+    assert sent == [1, 2] and rpc.max_transaction_version == 2
+    sent.clear()
+    assert rpc._get_transaction_sync("sig2") == {"ok": True} and sent == [2]
+
+
+def test_other_errors_still_return_none_without_looping():
+    from solana_launch_guard.wallet import SolanaRpc
+
+    rpc = SolanaRpc("https://example.invalid")
+    calls = []
+
+    def fake_call(method, params):
+        calls.append(1)
+        return None, "Transaction not found"
+
+    rpc._call = fake_call  # type: ignore[method-assign]
+    assert rpc._get_transaction_sync("sig") is None and len(calls) == 1
+    rpc._call = lambda method, params: (None, None)  # type: ignore[method-assign]
+    assert rpc._get_transaction_sync("sig") is None
