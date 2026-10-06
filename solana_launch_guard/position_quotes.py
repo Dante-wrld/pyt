@@ -39,6 +39,8 @@ BOOKS = (
     ("WIDE_FRESH_BOOK_PATH", "launch_guard_wide_fresh_capital.json"),
     ("MOMENTUM_TAKE_BOOK_PATH", "launch_guard_momentum_take_capital.json"),
     ("YOUNG_BIG_BOOK_PATH", "launch_guard_young_big_capital.json"),
+    ("YOUNG_TRAIL_BOOK_PATH", "launch_guard_young_trail_capital.json"),
+    ("YOUNG_DIP_BOOK_PATH", "launch_guard_young_dip_capital.json"),
     ("SWING_BOOK_PATH", "launch_guard_swing_capital.json"),
 )
 

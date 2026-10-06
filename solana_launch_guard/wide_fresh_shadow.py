@@ -197,6 +197,7 @@ async def wide_fresh_cycle(
     max_entry_deviation_pct: float = 0.0,
     prior_rise_check: Callable[[str], float | None] | None = None,
     max_prior_rise_pct: float = 0.0,
+    max_prior_change_pct: float | None = None,
     volatility_check: Callable[[str], float | None] | None = None,
     max_volatility_pct: float = 0.0,
     entry_premium_check: Callable[[str, float], float | None] | None = None,
@@ -314,6 +315,21 @@ async def wide_fresh_cycle(
                     continue
                 kept.append(item)
             ready = kept
+        if ready and prior_rise_check is not None and max_prior_change_pct is not None:
+            # Dip entry (young-dip-v1): only buy a token that fell over the last
+            # minute; with no minute of price history there is no evidence, so skip.
+            dipped = []
+            for item in ready:
+                change = prior_rise_check(str(item[0]["mint"]))
+                if change is None or change > max_prior_change_pct:
+                    LOGGER.info(
+                        "wide-fresh: skipped %s: last-minute change %s (needs <= %g%%)",
+                        str(item[0]["mint"])[:8],
+                        "unknown" if change is None else f"{change:+.1f}%",
+                        max_prior_change_pct)
+                    continue
+                dipped.append(item)
+            ready = dipped
         if ready and volatility_check is not None and max_volatility_pct > 0:
             calm = []
             for item in ready:

@@ -1,0 +1,208 @@
+"""young-trail-v1 and young-dip-v1: paper-only variants of young-big-v1.
+
+young-big-v1 (+15% take, -10% stop, 10-minute hold on tokens under 12 minutes
+old) loses mostly on fast stop-outs. A replay of its 56 entries with 5-second
+prices (2026-10-05) found two leads, both small samples:
+
+  - Of its 30 losers, 12 first rose 3% or more and 7 rose 8% or more before
+    falling. Trailing 5 points behind the peak once the gain passed +5% (take
+    and stop unchanged) cut the replay's loss from -$23 to -$9 on 56 trades
+    (95% range of the gain about -$4 to +$40).
+  - Winners had dropped a median 9.7% in the minute before entry, losers were up
+    1.3% (8 and 12 trades with the field logged).
+
+Each variant runs the same entry signals and filters as young-big-v1 (the
+YOUNG_BIG_* settings are shared, so the three books differ only where stated) and
+keeps its own capital book:
+
+  young-trail-v1   the ratchet exit: once the peak gain reaches YOUNG_TRAIL_ARM_PCT
+                   (default 5), sell when the gain falls YOUNG_TRAIL_PCT points
+                   (default 5) below the peak. Take, stop and hold as young-big.
+  young-dip-v1     the ratchet plus a dip entry: buy only a token whose price fell
+                   at least YOUNG_DIP_MIN_DROP_PCT (default 3) over the last
+                   minute; no price history for that minute means skip.
+
+Run with `python -m solana_launch_guard.young_trail_shadow --variant trail|dip`.
+Paper only, never touches real money, never calls the model.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import dataclasses
+import json
+import logging
+import os
+import time
+from collections.abc import Sequence
+
+from .agent_capital import CapitalBook
+from .agents import AgentRole
+from .entry_context import (
+    VenueLookup,
+    change_over_last_minute,
+    context_path,
+    entry_premium,
+    lookups_enabled,
+    recent_volatility,
+    record_entry,
+)
+from .hunter_shadow_strategy import (
+    ShadowRecoveryPolicy,
+    paper_rug_block_hours,
+    paper_rug_loss_pct,
+    paper_young_buy_minutes,
+    paper_young_rebuy_after_minutes,
+)
+from .jupiter_quotes import JupiterQuotes, held_board_rows, without_mints
+from .momentum_take_shadow import _env_float, momentum_take_decisions
+from .position_quotes import held_mints
+from .swing_strategy import _read_snapshot
+from .wide_fresh_shadow import wide_fresh_cycle
+from .wide_shadow import paper_daily_loss_usd, paper_order_usd
+from .young_big_shadow import young_big_max_token_age_minutes, young_big_policy
+
+LOGGER = logging.getLogger("solana_launch_guard.young_trail")
+
+TRAIL_AGENT_ID = "young-trail-v1"
+DIP_AGENT_ID = "young-dip-v1"
+DEFAULT_TRAIL_BOOK = "launch_guard_young_trail_capital.json"
+DEFAULT_DIP_BOOK = "launch_guard_young_dip_capital.json"
+FAST_PRICES_DB = os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
+
+
+class YoungTrailCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (TRAIL_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
+class YoungDipCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (DIP_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
+def young_trail_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
+    """young-big's policy (take, stop, hold) plus the ratchet."""
+    arm = _env_float("YOUNG_TRAIL_ARM_PCT", 5.0)
+    trail = _env_float("YOUNG_TRAIL_PCT", 5.0)
+    if arm <= 0 or trail <= 0:
+        raise ValueError("YOUNG_TRAIL_ARM_PCT and YOUNG_TRAIL_PCT must be positive")
+    return dataclasses.replace(
+        young_big_policy(base), ratchet_arm_pct=arm, ratchet_trail_pct=trail)
+
+
+def young_dip_max_prior_change_pct() -> float:
+    """The last-minute change at or below which young-dip-v1 will buy (negative)."""
+    drop = _env_float("YOUNG_DIP_MIN_DROP_PCT", 3.0)
+    if drop < 0:
+        raise ValueError("YOUNG_DIP_MIN_DROP_PCT must not be negative")
+    return -drop
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    from .eval_cli import _load_dotenv
+
+    _load_dotenv()
+    parser = argparse.ArgumentParser(
+        prog="launch-guard-young-trail",
+        description="young-trail-v1 / young-dip-v1: paper-only young-big variants "
+        "(never trades real money)")
+    parser.add_argument("--variant", choices=("trail", "dip"), required=True)
+    parser.add_argument("--book", default=None)
+    parser.add_argument(
+        "--interval", type=float,
+        default=_env_float("YOUNG_BIG_INTERVAL_SECONDS", 15.0))
+    parser.add_argument(
+        "--fast-interval", type=float,
+        default=_env_float("YOUNG_BIG_FAST_INTERVAL_SECONDS", 5.0))
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--status", action="store_true")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    dip = args.variant == "dip"
+    agent_id = DIP_AGENT_ID if dip else TRAIL_AGENT_ID
+    book_path = args.book or (
+        os.getenv("YOUNG_DIP_BOOK_PATH", DEFAULT_DIP_BOOK) if dip
+        else os.getenv("YOUNG_TRAIL_BOOK_PATH", DEFAULT_TRAIL_BOOK))
+    book = (YoungDipCapitalBook if dip else YoungTrailCapitalBook)(book_path)
+    book.initialize(40)  # four $10 positions, as young-big-v1
+    if args.status:
+        payload = book.load() or {}
+        open_positions = payload.get("agents", {}).get(agent_id, {}).get("positions", {})
+        print(json.dumps({**book.performance(agent_id), "open": open_positions}, indent=2))
+        return
+    policy = young_trail_policy()
+    max_age = young_big_max_token_age_minutes()
+    order_usd = paper_order_usd()
+    jupiter = JupiterQuotes()
+    venue_lookup = VenueLookup() if lookups_enabled() else None
+    fast_interval = max(args.fast_interval, 3.0)
+    decisions = momentum_take_decisions()
+    max_open = int(_env_float("YOUNG_BIG_MAX_OPEN_POSITIONS", 4))
+    max_change = young_dip_max_prior_change_pct() if dip else None
+    snapshot_path = os.getenv(
+        "RECOMMENDATION_SNAPSHOT_PATH", "launch_guard_recommendations.json")
+    LOGGER.warning(
+        "%s (paper only): %s on tokens under %g min, take +%g%%, stop -%g%%, hold %gs, "
+        "ratchet %g points behind the peak once +%g%%%s, %d open positions max",
+        agent_id, ", ".join(decisions), max_age, policy.early_take_pct,
+        policy.stop_loss_pct, policy.max_hold_seconds, policy.ratchet_trail_pct,
+        policy.ratchet_arm_pct,
+        f", dip entry (last minute <= {max_change:g}%)" if max_change is not None else "",
+        max_open)
+    while True:
+        try:
+            snapshot = _read_snapshot(snapshot_path)
+            held = held_mints([book_path])
+            jupiter.board_rows.update(held_board_rows(snapshot, held))
+            snapshot = without_mints(snapshot, held)
+            result = asyncio.run(wide_fresh_cycle(
+                book, snapshot, policy=policy,
+                decisions=decisions, max_open_positions=max_open,
+                agent_id=agent_id, order_usd=order_usd,
+                max_daily_loss_usd=paper_daily_loss_usd(order_usd),
+                min_token_age_minutes=0.0, max_token_age_minutes=max_age,
+                rug_block_hours=paper_rug_block_hours(),
+                rug_loss_pct=paper_rug_loss_pct(),
+                young_buy_minutes=paper_young_buy_minutes(),
+                young_rebuy_after_minutes=paper_young_rebuy_after_minutes(),
+                fetch_quotes=jupiter.quotes,
+                refresh_entry_price=jupiter.entry_price,
+                venue_lookup=venue_lookup,
+                max_entry_deviation_pct=_env_float(
+                    "YOUNG_BIG_MAX_ENTRY_DEVIATION_PCT", 25.0),
+                prior_rise_check=lambda mint: change_over_last_minute(
+                    FAST_PRICES_DB, mint, time.time()),
+                max_prior_rise_pct=_env_float("YOUNG_BIG_MAX_PRIOR_RISE_PCT", 5.0),
+                max_prior_change_pct=max_change,
+                volatility_check=lambda mint: recent_volatility(
+                    FAST_PRICES_DB, mint, time.time()),
+                max_volatility_pct=_env_float("YOUNG_BIG_MAX_VOLATILITY_PCT", 10.0),
+                entry_premium_check=lambda mint, price: entry_premium(
+                    FAST_PRICES_DB, mint, price, time.time()),
+                max_entry_premium_pct=_env_float("YOUNG_BIG_MAX_ENTRY_PREMIUM_PCT", 1.0),
+            ))
+            for review in result["exits"]:
+                if "fill" in review:
+                    LOGGER.info("%s SELL %s %s %s", agent_id.upper(), review["mint"][:8],
+                                review["state"], review["reasons"][-1])
+            if result["entry"]:
+                entry = result["entry"]
+                if venue_lookup is not None:
+                    record_entry(context_path(), agent_id, entry)
+                LOGGER.info("%s BUY %s %s @ %s (board %s, venue %s)", agent_id.upper(),
+                            entry["symbol"], entry["decision"], entry["price"],
+                            entry["board_price"], entry.get("venue"))
+        except (ValueError, OSError, RuntimeError) as exc:
+            LOGGER.warning("%s cycle skipped: %s", agent_id, exc)
+        if args.once:
+            return
+        flat = not held_mints([book_path])
+        time.sleep(max(args.interval, 15.0) if flat else fast_interval)
+
+
+if __name__ == "__main__":
+    main()

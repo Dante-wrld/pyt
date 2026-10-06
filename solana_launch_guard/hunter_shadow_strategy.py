@@ -337,6 +337,14 @@ class ShadowRecoveryPolicy:
     young_trail_pct: float = 2.5
     young_floor_pct: float = 1.2
     young_max_hold_seconds: float = 600.0
+    # Ratchet (young-trail-v1 / young-dip-v1 only; off while ratchet_arm_pct is 0;
+    # set via dataclasses.replace, never from the shared env). Once the peak gain
+    # reaches ratchet_arm_pct, sell as soon as the gain falls ratchet_trail_pct
+    # percentage points below that peak - the take-profit and hard stop stay as
+    # they are, so it only turns a winner that gives its gain back into a smaller
+    # loss or a small win. Measured in points of the entry price, as the replay was.
+    ratchet_arm_pct: float = 0.0
+    ratchet_trail_pct: float = 0.0
     stagnation_window_seconds: float = 300.0
     stagnation_min_gain_pct: float = 3.0
     require_medium_risk: bool = True
@@ -679,6 +687,18 @@ def assess_exit(
         reasons.append(
             f"early take-profit: {gain:+.2f}% reached the "
             f"+{policy.early_take_pct:g}% target"
+        )
+    elif (
+        policy.ratchet_arm_pct > 0
+        and not principal_recovered
+        and peak_gain >= policy.ratchet_arm_pct
+        and gain <= peak_gain - policy.ratchet_trail_pct
+    ):
+        state = "EXIT"
+        reasons.append(
+            f"ratchet: peak {peak_gain:+.2f}%, now {gain:+.2f}% "
+            f"(sells {policy.ratchet_trail_pct:g} points below the peak once it "
+            f"passed +{policy.ratchet_arm_pct:g}%)"
         )
     elif max_hold > 0 and age_seconds >= max_hold:
         state = "EXIT"
