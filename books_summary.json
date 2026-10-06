@@ -1,0 +1,58 @@
+[
+  {
+    "book": "momentum-take-v1",
+    "trades": 325,
+    "realized_pnl_usd": -86.45,
+    "starting_capital_usd": 40,
+    "cash_usd": 43.55,
+    "open_positions": 0
+  },
+  {
+    "book": "young-big-v1",
+    "trades": 58,
+    "realized_pnl_usd": -12.68,
+    "starting_capital_usd": 40,
+    "cash_usd": 27.32,
+    "open_positions": 0
+  },
+  {
+    "book": "hunter-v1",
+    "trades": 182,
+    "realized_pnl_usd": -39.91,
+    "starting_capital_usd": 30.0,
+    "cash_usd": 15.09,
+    "open_positions": 1
+  },
+  {
+    "book": "copy-v1",
+    "trades": 0,
+    "realized_pnl_usd": 0,
+    "starting_capital_usd": 30.0,
+    "cash_usd": 30.0,
+    "open_positions": 0
+  },
+  {
+    "book": "wide-fresh-v1",
+    "trades": 49,
+    "realized_pnl_usd": -1.74,
+    "starting_capital_usd": 30,
+    "cash_usd": 28.26,
+    "open_positions": 0
+  },
+  {
+    "book": "wide-v1",
+    "trades": 130,
+    "realized_pnl_usd": -12.08,
+    "starting_capital_usd": 30,
+    "cash_usd": 7.92,
+    "open_positions": 1
+  },
+  {
+    "book": "swing-v1",
+    "trades": 5,
+    "realized_pnl_usd": -4.49,
+    "starting_capital_usd": 30,
+    "cash_usd": 25.51,
+    "open_positions": 0
+  }
+]
