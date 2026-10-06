@@ -138,7 +138,7 @@ def _step(price, *, peak, age=60, **quote):
 
 def test_step_policy_defaults_and_validation(monkeypatch):
     policy = young_step_policy()
-    assert (policy.step_ratchet_pct, policy.step_giveback_pct) == (15.0, 10.0)
+    assert (policy.step_ratchet_pct, policy.step_giveback_pct) == (5.0, 8.0)
     assert policy.early_take_pct == 0 and policy.max_hold_seconds == 900.0
     assert policy.stop_loss_pct == 10.0
     assert young_big_policy().step_ratchet_pct == 0 and young_trail_policy().step_ratchet_pct == 0
@@ -148,42 +148,43 @@ def test_step_policy_defaults_and_validation(monkeypatch):
 
 
 def test_before_the_first_level_only_the_hard_stop_protects():
-    assert _step(1.05, peak=1.12)["state"] != "EXIT"          # +12% peak, back to +5%: no level yet
-    assert _step(0.95, peak=1.12)["state"] != "EXIT"          # even under entry: stop is -10%
-    assert "hard stop" in " ".join(_step(0.89, peak=1.1)["reasons"])
+    assert _step(0.97, peak=1.04)["state"] != "EXIT"          # +4% peak: no level yet
+    assert _step(0.92, peak=1.04)["state"] != "EXIT"          # even well under entry: stop is -10%
+    assert "hard stop" in " ".join(_step(0.89, peak=1.04)["reasons"])
 
 
 def test_the_first_level_banks_a_floor_below_the_base():
-    # peak +16% earns level 1 (1.15); floor 10% under it = 1.035
-    assert _step(1.04, peak=1.16)["state"] != "EXIT"
-    review = _step(1.03, peak=1.16)
+    # peak +6% earns level 1 (1.05); the floor 8% under it is 0.966
+    assert _step(0.97, peak=1.06)["state"] != "EXIT"
+    review = _step(0.96, peak=1.06)
     assert review["state"] == "EXIT" and "step ladder" in " ".join(review["reasons"])
 
 
 def test_the_ladder_compounds_and_never_moves_back():
-    assert _step(1.195, peak=1.33)["state"] != "EXIT"         # level 2 = 1.3225, floor 1.19025
-    assert _step(1.18, peak=1.33)["state"] == "EXIT"
-    # a runner: level 3 = 1.5209, floor 1.3688; a pullback to 1.55 holds, 1.36 exits
-    assert _step(1.55, peak=1.60)["state"] != "EXIT"
-    assert _step(1.36, peak=1.60)["state"] == "EXIT"
+    # level 2 = 1.1025, floor 1.0143: the floor is now above the entry price
+    assert _step(1.02, peak=1.11)["state"] != "EXIT"
+    assert _step(1.01, peak=1.11)["state"] == "EXIT"
+    # a runner: level 4 = 1.2155, floor 1.1183
+    assert _step(1.13, peak=1.22)["state"] != "EXIT"
+    assert _step(1.11, peak=1.22)["state"] == "EXIT"
     # the floor stays at the highest earned level when price retreats then rises again
-    assert _step(1.20, peak=1.60)["state"] == "EXIT"
+    assert _step(1.05, peak=1.22)["state"] == "EXIT"
 
 
 def test_a_gap_over_several_levels_earns_all_of_them():
-    # peak +100% = level 5 (2.011), floor 1.810: a fall to 1.85 holds, 1.80 exits
-    assert _step(1.85, peak=2.0)["state"] != "EXIT"
-    assert _step(1.80, peak=2.02)["state"] == "EXIT"
+    # peak +100% = level 14 (1.9799), floor 1.8215: a fall to 1.83 holds, 1.82 exits
+    assert _step(1.83, peak=2.0)["state"] != "EXIT"
+    assert _step(1.82, peak=2.0)["state"] == "EXIT"
 
 
 def test_there_is_no_take_profit_and_the_hold_limit_still_ends_a_stall():
     assert _step(1.20, peak=1.20)["state"] != "EXIT"          # +20% is not sold
     assert _step(3.0, peak=3.0)["state"] != "EXIT"
-    assert "max hold" in " ".join(_step(1.04, peak=1.10, age=1000)["reasons"])
+    assert "max hold" in " ".join(_step(1.04, peak=1.04, age=1000)["reasons"])
 
 
 def test_the_floor_exit_needs_no_sell_pressure_confirmation():
-    review = _step(1.03, peak=1.16, buys_m5=50, sells_m5=1, momentum_label="RISING")
+    review = _step(0.96, peak=1.06, buys_m5=50, sells_m5=1, momentum_label="RISING")
     assert review["state"] == "EXIT"
 
 

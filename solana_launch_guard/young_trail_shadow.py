@@ -96,12 +96,14 @@ class YoungStepCapitalBook(CapitalBook):
 
 def young_step_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
     """young-big's entries with no take-profit and the step ladder instead: every
-    YOUNG_STEP_PCT (default 15) the peak climbs above the last earned level, that level
-    is banked and the exit floor is it less YOUNG_STEP_GIVEBACK_PCT (default 10). The
+    YOUNG_STEP_PCT (default 5) the peak climbs above the last earned level, that level
+    is banked and the exit floor is it less YOUNG_STEP_GIVEBACK_PCT (default 8). The
     hard stop still guards the trade before the first level. YOUNG_STEP_MAX_HOLD_SECONDS
-    (default 900, the 15 minutes the replay covered) ends a stalled trade."""
-    step = _env_float("YOUNG_STEP_PCT", 15.0)
-    giveback = _env_float("YOUNG_STEP_GIVEBACK_PCT", 10.0)
+    (default 900, the 15 minutes the replay covered) ends a stalled trade. 5%/8% was the
+    best no-take setting in the 2026-10-06 replay (56 young-big entries: -$8.3 against
+    young-trail's -$9.1, with 6 wins over +30% against 2)."""
+    step = _env_float("YOUNG_STEP_PCT", 5.0)
+    giveback = _env_float("YOUNG_STEP_GIVEBACK_PCT", 8.0)
     hold = _env_float("YOUNG_STEP_MAX_HOLD_SECONDS", 900.0)
     if step <= 0 or not 0 < giveback < 100 or hold <= 0:
         raise ValueError(
