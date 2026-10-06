@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import logging
 import argparse
 import asyncio
 import json
+import logging
 import math
 import os
 import shlex
@@ -23,6 +23,7 @@ from .core import (
 )
 from .cost_basis import recover_usdc_basis
 from .execution import (
+    USDC_MINT,
     BuyIntent,
     JupiterSwapClient,
     KeyringSolanaSigner,
@@ -30,7 +31,6 @@ from .execution import (
     ProfitLadder,
     SolanaAutoBuyer,
     SolanaAutoSeller,
-    USDC_MINT,
     store_fomo_solana_key,
 )
 from .geckoterminal import GeckoTerminalClient
@@ -452,7 +452,22 @@ class LaunchGuard(
                 )
                 tasks.append(asyncio.create_task(watcher.run_forever()))
 
-        await asyncio.gather(*tasks)
+        for task in tasks:
+            task.add_done_callback(_log_task_failure)
+        # return_exceptions: one feed raising something unexpected (an
+        # IncompleteRead from the Solana node did this) must not take the whole
+        # app down; the failure is logged loudly and the other feeds keep running.
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def _log_task_failure(task: asyncio.Task[object]) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        LOGGER.error("Feed task %s stopped after an unexpected error and will not "
+                     "restart until the app does: %r", task.get_name(), exc,
+                     exc_info=exc)
 
 
 async def run_demo(guard: LaunchGuard) -> None:

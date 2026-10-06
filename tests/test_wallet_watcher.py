@@ -189,3 +189,46 @@ def test_other_errors_still_return_none_without_looping():
     assert rpc._get_transaction_sync("sig") is None and len(calls) == 1
     rpc._call = lambda method, params: (None, None)  # type: ignore[method-assign]
     assert rpc._get_transaction_sync("sig") is None
+
+
+def test_a_response_cut_off_mid_body_is_a_failed_request_not_a_crash(monkeypatch):
+    import http.client
+    import urllib.request
+
+    from solana_launch_guard.wallet import SolanaRpc
+
+    def boom(*args, **kwargs):
+        raise http.client.IncompleteRead(b"partial", 100)
+
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    rpc = SolanaRpc("https://example.invalid")
+    assert rpc._call("getTransaction", []) == (None, None)
+    assert rpc._get_transaction_sync("sig") is None
+    assert rpc._request("getAccountInfo", []) is None
+
+
+def test_a_crashed_feed_task_is_logged_loudly(caplog):
+    from solana_launch_guard.app import _log_task_failure
+
+    async def go():
+        async def broken():
+            raise RuntimeError("feed blew up")
+
+        task = asyncio.create_task(broken(), name="leader-held")
+        await asyncio.gather(task, return_exceptions=True)
+        _log_task_failure(task)
+
+        async def fine():
+            return 1
+
+        ok = asyncio.create_task(fine())
+        await ok
+        _log_task_failure(ok)             # no error to log
+        cancelled = asyncio.create_task(asyncio.sleep(10))
+        cancelled.cancel()
+        await asyncio.gather(cancelled, return_exceptions=True)
+        _log_task_failure(cancelled)      # cancellation is not a failure
+
+    asyncio.run(go())
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1 and "leader-held" in errors[0].message

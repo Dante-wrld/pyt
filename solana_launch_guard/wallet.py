@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import logging
 import re
@@ -287,7 +288,9 @@ class SolanaRpc:
                 request, timeout=15, context=self._ssl
             ) as response:
                 payload = json.load(response)
-        except (OSError, ValueError, urllib.error.URLError):
+        except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException):
+            # includes IncompleteRead (a response cut off mid-body), which is not an
+            # OSError and used to escape up to the app and crash it
             return None, None
         if not isinstance(payload, dict):
             return None, None
