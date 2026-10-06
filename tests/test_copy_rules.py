@@ -97,6 +97,25 @@ def test_a_fresh_leader_buy_opens_a_copy_v1_position_without_any_model_call(tmp_
     assert MINT in book.load()["agents"]["copy-v1"]["positions"]
 
 
+def test_copy_v1_buys_a_token_that_is_not_on_the_board_using_the_signals_own_quote(tmp_path, monkeypatch):
+    # The scorer rejected it, so no board quote: every copy buy used to be blocked.
+    result, book = _run(tmp_path, monkeypatch, _signal(), candidates=[])
+    row = _copy_row(result)
+    assert row["arbitration"]["approved"] is True, row["arbitration"]
+    position = book.load()["agents"]["copy-v1"]["positions"][MINT]
+    assert position["entry_price"] == 0.9 and position["price_currency"] == "USD"
+
+
+def test_an_off_board_copy_still_needs_liquidity_and_a_fresh_signal_quote(tmp_path, monkeypatch):
+    result, book = _run(tmp_path, monkeypatch, _signal(liquidity_usd=800), candidates=[])
+    assert _copy_row(result)["arbitration"]["approved"] is False
+    result, book = _run(tmp_path, monkeypatch, _signal(quoted_at=time.time() - 60), candidates=[])
+    row = _copy_row(result)
+    assert row["arbitration"]["approved"] is False
+    assert any("fresh watched quote" in r for r in row["arbitration"]["reasons"])
+    assert not book.load()["agents"]["copy-v1"]["positions"]
+
+
 def test_copy_v1_buy_is_blocked_by_the_post_exit_cooldown(tmp_path, monkeypatch):
     monkeypatch.setenv("HUNTER_REENTRY_COOLDOWN_MINUTES", "60")
     book = CapitalBook(tmp_path / "capital.json")

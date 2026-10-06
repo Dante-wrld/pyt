@@ -657,6 +657,24 @@ def shadow_once(model: AgentModel | None, book: CapitalBook, *, portfolio_sell_o
             leader = {**leader, "price": jup,
                       "price_move_since_entry_pct": (jup / leader_fill - 1) * 100,
                       "price_source": "jupiter"}
+    # A leader's token the scorer rejected never reaches the board, so it has no
+    # board quote and copy-v1's buy was blocked every time (6 proposals, 0 fills,
+    # 2026-10-05). The signal carries its own quote (quoted, liquidity, pair),
+    # refreshed with the snapshot: use it as copy-v1's entry quote. The arbiter's
+    # liquidity floor still applies to it.
+    if (leader and isinstance(leader.get("mint"), str) and leader["mint"]
+            and leader["mint"] not in fresh_quotes
+            and 0 <= time.time() - float(leader.get("quoted_at") or 0) <= 15
+            and float(leader.get("price") or 0) > 0):
+        fresh_quotes[leader["mint"]] = {
+            "mint": leader["mint"], "chain": "solana", "symbol": leader.get("symbol"),
+            "price": float(leader["price"]),
+            "price_currency": str(leader.get("price_currency") or "USD"),
+            "liquidity_usd": float(leader.get("liquidity_usd") or 0),
+            "pair_address": leader.get("pair_address"),
+            "pair_created_at_ms": leader.get("pair_created_at_ms"),
+            "quoted_at": float(leader["quoted_at"]),
+        }
     loss_sale_reviews_raw = portfolio.get("loss_sale_reviews")
     reviews = (
         [item for item in loss_sale_reviews_raw if isinstance(item, dict)]
