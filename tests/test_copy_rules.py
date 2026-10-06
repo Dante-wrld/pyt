@@ -216,3 +216,29 @@ def test_jupiter_prices_never_raise(monkeypatch):
 
     monkeypatch.setattr(jupiter_quotes, "_SYNC_FETCHER", Ok())
     assert jupiter_quotes.jupiter_prices(["A", "B"]) == {"A": 2.5}
+
+
+def test_a_hunter_position_on_a_token_that_left_the_board_is_exited_from_jupiter(tmp_path, monkeypatch):
+    book = CapitalBook(tmp_path / "capital.json")
+    book.initialize(30)
+    book.reserve_shadow_buy(agent_id="hunter-v1", mint=MINT, symbol="AAA", amount_usd=5,
+                            entry_price=1.0, price_currency="USD", entry_liquidity_usd=50000)
+    _fake_jupiter(monkeypatch, {MINT: 0.7})                      # -30%: the hard stop
+    monkeypatch.setenv("HUNTER_SHADOW_IGNORE_FREEZE", "true")
+    # the board no longer lists the token at all
+    _run(tmp_path, monkeypatch, _signal(mint="OTHER" * 8 + "OOOO"), book=book,
+         candidates=[candidate(mint="Z" * 44, price=0.5)])
+    account = book.load()["agents"]["hunter-v1"]
+    assert MINT not in account["positions"], account["positions"]
+    assert account["completed_trades"][0]["return_pct"] < -20
+
+
+def test_without_jupiter_an_off_board_hunter_position_still_holds(tmp_path, monkeypatch):
+    book = CapitalBook(tmp_path / "capital.json")
+    book.initialize(30)
+    book.reserve_shadow_buy(agent_id="hunter-v1", mint=MINT, symbol="AAA", amount_usd=5,
+                            entry_price=1.0, price_currency="USD", entry_liquidity_usd=50000)
+    _fake_jupiter(monkeypatch, {})                               # Jupiter has no price
+    _run(tmp_path, monkeypatch, _signal(mint="OTHER" * 8 + "OOOO"), book=book,
+         candidates=[candidate(mint="Z" * 44, price=0.5)])
+    assert MINT in book.load()["agents"]["hunter-v1"]["positions"]

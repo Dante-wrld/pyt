@@ -556,14 +556,20 @@ def shadow_once(model: AgentModel | None, book: CapitalBook, *, portfolio_sell_o
             trailing_stop_pct=1000.0, young_token_minutes=0.0)
         copy_held = list((book.load() or {}).get("agents", {}).get("copy-v1", {})
                          .get("positions", {}))
-        copy_jup = (jupiter_prices(copy_held)
-                    if copy_held and _copy_fresh_prices() else {})
+        # A held token that has left the board has no fresh board quote, so its
+        # exits never ran (hunter-v1's HOOKED sat open for 14 hours): price those
+        # from Jupiter too. copy-v1 uses Jupiter for every position.
+        hunter_off_board = [
+            m for m in (book.load() or {}).get("agents", {}).get("hunter-v1", {})
+            .get("positions", {}) if m not in fresh_quotes]
+        copy_jup = (jupiter_prices(copy_held + hunter_off_board)
+                    if (copy_held or hunter_off_board) and _copy_fresh_prices() else {})
         for exit_agent in ("hunter-v1", "copy-v1"):
             exit_policy = copy_policy if exit_agent == "copy-v1" else recovery_policy
             open_positions = (book.load() or {}).get("agents", {}).get(exit_agent, {}).get("positions", {})
             for mint, old_position in list(open_positions.items()):
                 quote = fresh_quotes.get(mint)
-                if exit_agent == "copy-v1" and mint in copy_jup:
+                if mint in copy_jup and (exit_agent == "copy-v1" or quote is None):
                     quote = {**(quote or {}), "price": copy_jup[mint],
                              "price_currency": "USD", "quoted_at": time.time(),
                              "liquidity_usd": float((quote or {}).get("liquidity_usd")
