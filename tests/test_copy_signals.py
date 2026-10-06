@@ -179,6 +179,30 @@ def test_a_leaders_buy_is_recorded_as_a_copy_signal(tmp_path, monkeypatch):
     store.close()
 
 
+def test_a_buy_of_a_token_with_no_quote_is_sized_and_priced_from_the_leaders_usdc(tmp_path, monkeypatch):
+    # Rowdy's $6.7k RAM buy was dropped as "$0" because the token had no quote yet.
+    monkeypatch.setenv("COPY_SIGNAL_MIN_USD", "50")
+    store, guard = _guard(tmp_path, copyfomo_leader_wallets=(("ryantrost", B),))
+    guard.oracle = FakeOracle({A: None})
+    trade = WalletTrade(wallet=B, signature="s-ram", slot=1, mint=A, side="BUY",
+                        token_delta=6_414_561.7, native_sol_delta=0.0, usdc_delta=-6666.0)
+    asyncio.run(guard.handle_copyfomo_solana_trade(trade))
+    assert A in guard.copy_signals
+    assert guard.copy_signals[A].entry_price_usd == pytest.approx(6666.0 / 6_414_561.7)
+    store.close()
+
+
+def test_a_quoted_buy_keeps_the_quote_price_even_with_a_usdc_spend(tmp_path, monkeypatch):
+    monkeypatch.setenv("COPY_SIGNAL_MIN_USD", "50")
+    store, guard = _guard(tmp_path, copyfomo_leader_wallets=(("ryantrost", B),))
+    guard.oracle = FakeOracle({A: quote(A, price=2.0)})
+    trade = WalletTrade(wallet=B, signature="s-q", slot=1, mint=A, side="BUY",
+                        token_delta=100.0, native_sol_delta=0.0, usdc_delta=-250.0)
+    asyncio.run(guard.handle_copyfomo_solana_trade(trade))
+    assert guard.copy_signals[A].entry_price_usd == pytest.approx(2.0)
+    store.close()
+
+
 def test_a_tiny_leader_buy_is_not_recorded(tmp_path, monkeypatch):
     monkeypatch.setenv("COPY_SIGNAL_MIN_USD", "50")
     store, guard = _guard(tmp_path, copyfomo_leader_wallets=(("ryantrost", B),))

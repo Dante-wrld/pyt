@@ -58,9 +58,19 @@ class CopyFomoMonitorMixin(LaunchGuardState):
                 trade.token_delta * quote.price_usd
                 if quote and quote.price_usd else 0.0
             )
+            price_usd = quote.price_usd if quote else None
+            # A token the quote source cannot price yet (brand new, or still on
+            # pump.fun's curve) read as a $0 buy and was dropped: Rowdy's $5-7k
+            # buys of RAM were never copied (2026-10-06). The leader's own USDC
+            # spend is exact (CopyFomo trades in USDC), so it gives both the size
+            # and, with the tokens received, the fill price to measure a chase by.
+            spent = -trade.usdc_delta if trade.usdc_delta and trade.usdc_delta < 0 else 0.0
+            if spent > usd_value:
+                usd_value = spent
+            if not price_usd and spent > 0 and trade.token_delta > 0:
+                price_usd = spent / trade.token_delta
             self.record_leader_buy(
-                leader, trade.wallet, trade.mint,
-                quote.price_usd if quote else None, usd_value,
+                leader, trade.wallet, trade.mint, price_usd, usd_value,
             )
         LOGGER.info(
             "%s %-4s chain=solana token=%s mint=%s amount=%.8g signature=%s",
