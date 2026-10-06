@@ -18,3 +18,16 @@ Position size: $10 per trade (hunter-v1 $5). The wide/young/momentum books charg
 - Oct 4 ~09:17: young-big-v1 prices positions from a 5-second feed; Oct 4 ~15:20: 12-minute age cap; Oct 5 ~20:07: momentum-take-v1 also uses fresh prices.
 - Oct 5: filters added on both momentum books: skip if price moved >25% since the signal's quote, up >5% in the last minute (young-big only), 30-second volatility >=10% (>=6% from ~13:37), entry >1% above the prior 35-second median (~15:50).
 - Before those changes entries were priced from a quote up to ~30 s old, so early results are optimistic in some cases and include a few trades "bought" after the token had already rugged.
+
+## Price paths and replay
+`prices/price_paths.csv` (`mint, epoch_seconds, price_usd, source`) holds the ~5-second Jupiter price samples recorded around each momentum-take-v1, young-big-v1 and hunter-v1 trade (167 mints). `source` is `jupiter_5s` (Jupiter price feed, ~5 s apart) or `board_33s` (DexScreener board snapshots, ~30 s apart; older, coarser). It is only the window around our own entries, not a full market history.
+
+`python3 replay.py` (standard library only) prints, from the CSVs and the price paths:
+1. actual results per book (dollar totals use `realized_pnl_usd` and match `books_summary.json`),
+2. a grid of take-profit levels (+2/+5/+8/+15/+30%, stop -10%, 1.2% cost) replayed on the 5-second entries,
+3. results split by 30-second volatility before entry (replay vs what the books actually got),
+4. results split by entry price vs the prior ~35 s median.
+Replay returns use the first price sample that crosses the take, stop or max-hold line, so gaps through a stop are captured at the sampled price, not the stop level. Sections 3-4 dollar figures assume $10 per trade.
+
+## Not included
+Leader-wallet signals, raw wallet trades, logs, and entry contexts from before Oct 4 are not in this branch, and price paths exist only for the three books above. Samples per bucket are small (14-52 trades); treat differences as hints, not findings.
