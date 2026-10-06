@@ -36,6 +36,7 @@ from .hunter_shadow_strategy import (
     reentry_cooldown_reason,
     too_young_reason,
 )
+from .jupiter_quotes import jupiter_prices
 from .live_trial_ledger import principal_sale_fraction
 from .live_trial_runner import (
     HUNTER_EQUITY_USD,
@@ -344,6 +345,10 @@ def funnel_report() -> dict[str, object]:
     }
 
 
+def _copy_fresh_prices() -> bool:
+    return os.getenv("COPY_RULE_FRESH_PRICE", "1").strip().lower() not in {"0", "false", "no"}
+
+
 def _env_float_cli(name: str, default: float) -> float:
     raw = os.getenv(name)
     try:
@@ -430,9 +435,12 @@ class HunterRulesModel:
         }
 
 
-def shadow_core_loop(book: CapitalBook, *, interval_seconds: int = 60) -> None:
-    if interval_seconds < 60:
-        raise ValueError("shadow loop interval must be at least 60 seconds")
+def shadow_core_loop(book: CapitalBook, *, interval_seconds: int = 10) -> None:
+    # 60 s while each cycle could call an OpenAI model; the loop now makes no
+    # API call, and a leader's buy can run 80-200% inside a minute, so it checks
+    # every 10 s (5 s at the fastest).
+    if interval_seconds < 5:
+        raise ValueError("shadow loop interval must be at least 5 seconds")
     last_seen: tuple[object, object, object] | None = None
     # Built once so its model-down cooldown survives between cycles.
     model: HunterRulesModel | None = None
@@ -536,10 +544,30 @@ def shadow_once(model: AgentModel | None, book: CapitalBook, *, portfolio_sell_o
         # snapshot as entries; a missing quote can never silently sell a token.
         # hunter-v1 and copy-v1 positions are marked and exited by the same
         # rules (a copy-v1 buy used to have no exit logic at all).
+        # copy-v1 exits fast on a fixed target and stop (a leader's buy can pump
+        # 100%+ in under a minute), priced from Jupiter every cycle; hunter-v1
+        # keeps the shared recovery rules.
+        copy_policy = replace(
+            recovery_policy,
+            early_take_pct=_env_float_cli("COPY_RULE_TAKE_PCT", 15.0),
+            stop_loss_pct=_env_float_cli("COPY_RULE_STOP_PCT", 10.0),
+            max_hold_seconds=_env_float_cli("COPY_RULE_MAX_HOLD_SECONDS", 600.0),
+            stagnation_window_seconds=1800.0, lock_after_gain_pct=0.0,
+            trailing_stop_pct=1000.0, young_token_minutes=0.0)
+        copy_held = list((book.load() or {}).get("agents", {}).get("copy-v1", {})
+                         .get("positions", {}))
+        copy_jup = (jupiter_prices(copy_held)
+                    if copy_held and _copy_fresh_prices() else {})
         for exit_agent in ("hunter-v1", "copy-v1"):
+            exit_policy = copy_policy if exit_agent == "copy-v1" else recovery_policy
             open_positions = (book.load() or {}).get("agents", {}).get(exit_agent, {}).get("positions", {})
             for mint, old_position in list(open_positions.items()):
                 quote = fresh_quotes.get(mint)
+                if exit_agent == "copy-v1" and mint in copy_jup:
+                    quote = {**(quote or {}), "price": copy_jup[mint],
+                             "price_currency": "USD", "quoted_at": time.time(),
+                             "liquidity_usd": float((quote or {}).get("liquidity_usd")
+                                                    or old_position.get("entry_liquidity_usd") or 0)}
                 if quote is None:
                     shadow_reviews.append({"mint": mint, "state": "HOLD", "reasons": ["fresh matching quote unavailable"]})
                     continue
@@ -551,12 +579,12 @@ def shadow_once(model: AgentModel | None, book: CapitalBook, *, portfolio_sell_o
                     continue
                 marked = book.mark_shadow_position(exit_agent, mint, price)
                 review = (managed_exit_review(
-                    marked, quote, recovery_policy, trend_evidence.get(mint, {}),
+                    marked, quote, exit_policy, trend_evidence.get(mint, {}),
                     now=time.time()) if swing_enabled else
-                    assess_exit(marked, quote, recovery_policy))
+                    assess_exit(marked, quote, exit_policy))
                 if review.get("swing_handoff") and not book.delegate_shadow_exit(
                         exit_agent, mint, review):
-                    review = assess_exit(marked, quote, recovery_policy)
+                    review = assess_exit(marked, quote, exit_policy)
                     review["reasons"].append("swing allocation exhausted; ordinary exits apply")
                 review.update({"agent_id": exit_agent, "mint": mint, "entry_price": marked["entry_price"], "current_price": price})
                 state = review["state"]
@@ -571,7 +599,7 @@ def shadow_once(model: AgentModel | None, book: CapitalBook, *, portfolio_sell_o
                             )
                             stage = "PRINCIPAL_RECOVERY"
                         else:
-                            fraction = recovery_policy.second_stage_fraction
+                            fraction = exit_policy.second_stage_fraction
                             stage = "SECOND_STAGE"
                     sell_value = float(marked["current_value_usd"]) * fraction
                     approval = shadow_arbiter.evaluate_shadow_exit(
@@ -588,7 +616,7 @@ def shadow_once(model: AgentModel | None, book: CapitalBook, *, portfolio_sell_o
                     # stayed unbooked and its slot and cash stayed reserved.
                     closes_everything = fraction >= 1.0
                     if approval.approved and (
-                        approval.approved_usd >= recovery_policy.min_sell_usd
+                        approval.approved_usd >= exit_policy.min_sell_usd
                         or closes_everything
                     ):
                         fraction = min(1.0, approval.approved_usd / float(marked["current_value_usd"]))
@@ -600,13 +628,29 @@ def shadow_once(model: AgentModel | None, book: CapitalBook, *, portfolio_sell_o
                         review["shadow_fill"] = book.close_shadow_position(exit_agent, mint, fraction=fraction, stage=stage, slippage_pct=slippage)
                         review["remaining_position"] = (book.load() or {}).get("agents", {}).get(exit_agent, {}).get("positions", {}).get(mint)
                     else:
-                        review["reasons"].append(f"shadow exit blocked or below ${recovery_policy.min_sell_usd:.2f} minimum")
+                        review["reasons"].append(f"shadow exit blocked or below ${exit_policy.min_sell_usd:.2f} minimum")
                 shadow_reviews.append(review)
     candidate = _solana_opportunity(recommendations.get("candidates")) if core_only and _snapshot_is_fresh(recommendations) else ({} if core_only else _first_dict(recommendations.get("candidates")))
     holding = _priced_sell_signal(portfolio.get("signals")) if (portfolio_sell_only or core_only) and _snapshot_is_fresh(portfolio) else ({} if portfolio_sell_only or core_only else _first_dict(portfolio.get("signals")))
     leader = (
         _first_dict(copy_data.get("signals")) if _snapshot_is_fresh(copy_data) else {}
     )
+    copy_fill_price: dict[str, float] = {}
+    if leader and leader.get("mint") and _copy_fresh_prices():
+        # The board's quote is up to ~30 s old and the leader's pump can run 100%
+        # in that time: re-measure the move and set the fill from Jupiter.
+        jup = jupiter_prices([str(leader["mint"])]).get(str(leader["mint"]))
+        try:
+            quote_price = float(str(leader.get("price") or 0))
+            quote_move = float(str(leader.get("price_move_since_entry_pct") or 0))
+            leader_fill = quote_price / (1 + quote_move / 100) if quote_price > 0 else 0.0
+        except (TypeError, ValueError, ZeroDivisionError):
+            leader_fill = 0.0
+        if jup and leader_fill > 0:
+            copy_fill_price[str(leader["mint"])] = jup
+            leader = {**leader, "price": jup,
+                      "price_move_since_entry_pct": (jup / leader_fill - 1) * 100,
+                      "price_source": "jupiter"}
     loss_sale_reviews_raw = portfolio.get("loss_sale_reviews")
     reviews = (
         [item for item in loss_sale_reviews_raw if isinstance(item, dict)]
@@ -823,6 +867,8 @@ def shadow_once(model: AgentModel | None, book: CapitalBook, *, portfolio_sell_o
         if arbitration.approved and proposal.action is TradeAction.BUY:
             selected = fresh_quotes[proposal.mint]
             price = float(selected["price"])
+            if role is AgentRole.COPY_TRADER and proposal.mint in copy_fill_price:
+                price = copy_fill_price[proposal.mint]
             shadow_position = book.reserve_shadow_buy(
                 agent_id=agent_id,
                 mint=proposal.mint,

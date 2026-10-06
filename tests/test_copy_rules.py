@@ -142,3 +142,77 @@ def test_a_copy_v1_position_is_marked_and_exited_by_the_hunter_rules(tmp_path, m
     account = book.load()["agents"]["copy-v1"]
     assert MINT not in account["positions"] and len(account["completed_trades"]) == 1
     assert account["completed_trades"][0]["return_pct"] < -20
+
+
+# --- fresh Jupiter prices, copy exits and the faster loop ---------------------------
+
+def _fake_jupiter(monkeypatch, prices):
+    monkeypatch.setenv("COPY_RULE_FRESH_PRICE", "1")
+    monkeypatch.setattr("solana_launch_guard.agent_cli.jupiter_prices",
+                        lambda mints: {m: prices[m] for m in mints if m in prices})
+
+
+def test_the_copy_rule_uses_the_fresh_price_not_the_boards_stale_one(tmp_path, monkeypatch):
+    # the board quote says +2% since the leader's fill (fill = 0.9 / 1.02), but Jupiter
+    # shows the token already ran: 1.0 is +13% over that fill, past the +10% limit
+    _fake_jupiter(monkeypatch, {MINT: 1.0})
+    result, book = _run(tmp_path, monkeypatch, _signal(price=0.9, price_move_since_entry_pct=2.0))
+    row = _copy_row(result)
+    assert row["proposal"]["action"] == "HOLD" and "above" in row["proposal"]["thesis"]
+    assert not book.load()["agents"]["copy-v1"]["positions"]
+
+
+def test_a_copy_buy_fills_at_the_fresh_price(tmp_path, monkeypatch):
+    _fake_jupiter(monkeypatch, {MINT: 0.92})                     # +4.3% over the leader's fill
+    result, book = _run(tmp_path, monkeypatch, _signal(price=0.9, price_move_since_entry_pct=2.0))
+    assert _copy_row(result)["arbitration"]["approved"] is True
+    assert book.load()["agents"]["copy-v1"]["positions"][MINT]["entry_price"] == 0.92
+
+
+def test_a_copy_position_takes_profit_at_15_percent_on_the_fresh_price(tmp_path, monkeypatch):
+    book = CapitalBook(tmp_path / "capital.json")
+    book.initialize(30)
+    book.reserve_shadow_buy(agent_id="copy-v1", mint=MINT, symbol="AAA", amount_usd=5,
+                            entry_price=1.0, price_currency="USD")
+    _fake_jupiter(monkeypatch, {MINT: 1.2})                      # the board still quotes 0.9
+    _run(tmp_path, monkeypatch, _signal(mint="OTHER" * 8 + "OOOO"), book=book)
+    account = book.load()["agents"]["copy-v1"]
+    assert MINT not in account["positions"]
+    assert account["completed_trades"][0]["return_pct"] > 15
+
+
+def test_a_copy_position_stops_at_10_percent_not_the_hunter_20(tmp_path, monkeypatch):
+    book = CapitalBook(tmp_path / "capital.json")
+    book.initialize(30)
+    book.reserve_shadow_buy(agent_id="copy-v1", mint=MINT, symbol="AAA", amount_usd=5,
+                            entry_price=1.0, price_currency="USD")
+    _fake_jupiter(monkeypatch, {MINT: 0.88})
+    _run(tmp_path, monkeypatch, _signal(mint="OTHER" * 8 + "OOOO"), book=book)
+    account = book.load()["agents"]["copy-v1"]
+    assert MINT not in account["positions"] and account["completed_trades"][0]["return_pct"] < -10
+
+
+def test_the_shadow_loop_refuses_an_interval_under_five_seconds(tmp_path):
+    from solana_launch_guard.agent_cli import shadow_core_loop
+
+    with pytest.raises(ValueError):
+        shadow_core_loop(CapitalBook(tmp_path / "capital.json"), interval_seconds=4)
+
+
+def test_jupiter_prices_never_raise(monkeypatch):
+    from solana_launch_guard import jupiter_quotes
+
+    class Boom:
+        def fetch(self, mints):
+            raise OSError("429")
+
+    monkeypatch.setattr(jupiter_quotes, "_SYNC_FETCHER", Boom())
+    assert jupiter_quotes.jupiter_prices(["A"]) == {}
+    assert jupiter_quotes.jupiter_prices([]) == {}
+
+    class Ok:
+        def fetch(self, mints):
+            return {"A": {"usdPrice": 2.5, "blockId": 1}}
+
+    monkeypatch.setattr(jupiter_quotes, "_SYNC_FETCHER", Ok())
+    assert jupiter_quotes.jupiter_prices(["A", "B"]) == {"A": 2.5}

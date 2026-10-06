@@ -67,3 +67,10 @@ def _no_ambient_rug_block(monkeypatch):
     monkeypatch.delenv("PAPER_YOUNG_BUY_MINUTES", raising=False)
     monkeypatch.delenv("PAPER_YOUNG_REBUY_AFTER_MINUTES", raising=False)
 
+
+
+@pytest.fixture(autouse=True)
+def _no_live_jupiter_in_the_shadow_loop(monkeypatch):
+    """The shadow loop asks Jupiter for copy-v1's fresh prices; tests stay offline
+    and the few that cover it turn it on with a fake."""
+    monkeypatch.setenv("COPY_RULE_FRESH_PRICE", "0")

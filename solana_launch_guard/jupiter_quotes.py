@@ -81,3 +81,25 @@ class JupiterQuotes:
             LOGGER.warning("Jupiter entry price lookup failed: %s", exc)
             return None
         return prices.get(mint)
+
+
+_SYNC_FETCHER: BatchFetcher | None = None
+
+
+def jupiter_prices(mints: Sequence[str]) -> dict[str, float]:
+    """Fresh USD prices from Jupiter (~5 s updates) for the shadow loop, which is
+    synchronous. Never raises: a failed request is an empty answer and callers
+    fall back to the board quote."""
+    global _SYNC_FETCHER
+    wanted = [m for m in dict.fromkeys(mints) if m]
+    if not wanted:
+        return {}
+    try:
+        if _SYNC_FETCHER is None:
+            _SYNC_FETCHER = BatchFetcher(timeout_seconds=6.0)
+        payload = _SYNC_FETCHER.fetch(wanted)
+        rows = parse_rows(payload, wanted, at=time.time(), latency_ms=0.0)
+    except Exception as exc:  # noqa: BLE001 - fall back to the board quote
+        LOGGER.warning("Jupiter prices failed for the shadow loop: %s", exc)
+        return {}
+    return {mint: float(row[3]) for mint, row in rows.items()}
