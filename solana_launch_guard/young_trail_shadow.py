@@ -44,9 +44,11 @@ from .entry_context import (
     change_over_last_minute,
     context_path,
     entry_premium,
+    exit_context_path,
     lookups_enabled,
     recent_volatility,
     record_entry,
+    record_exit,
 )
 from .hunter_shadow_strategy import (
     ShadowRecoveryPolicy,
@@ -187,6 +189,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             ))
             for review in result["exits"]:
                 if "fill" in review:
+                    record_exit(exit_context_path(), agent_id, review)
                     LOGGER.info("%s SELL %s %s %s", agent_id.upper(), review["mint"][:8],
                                 review["state"], review["reasons"][-1])
             if result["entry"]:

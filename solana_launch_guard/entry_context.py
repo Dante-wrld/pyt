@@ -31,6 +31,7 @@ from .fast_prices import _env_float
 LOGGER = logging.getLogger("solana_launch_guard.entry_context")
 
 DEFAULT_CONTEXT_PATH = "launch_guard_entry_context.jsonl"
+DEFAULT_EXIT_CONTEXT_PATH = "launch_guard_exit_context.jsonl"
 DEXSCREENER_BATCH_URL = "https://api.dexscreener.com/tokens/v1/solana/"
 CURVE_VENUES = frozenset({"pumpfun"})
 
@@ -284,6 +285,94 @@ def context_path() -> str:
     import os
 
     return os.getenv("ENTRY_CONTEXT_PATH", DEFAULT_CONTEXT_PATH)
+
+
+def exit_context_path() -> str:
+    import os
+
+    return os.getenv("EXIT_CONTEXT_PATH", DEFAULT_EXIT_CONTEXT_PATH)
+
+
+def _board_row_near(connection: sqlite3.Connection, mint: str, at: float,
+                    window: float) -> tuple[Any, ...] | None:
+    return connection.execute(
+        "SELECT at, liquidity_usd, volume_m5_usd, buys_m5, sells_m5 FROM board_samples "
+        "WHERE mint = ? AND at BETWEEN ? AND ? ORDER BY ABS(at - ?) LIMIT 1",
+        (mint, at - window, at + window, at)).fetchone()
+
+
+def record_exit(
+    path: str | Path, agent_id: str, review: dict[str, Any], *,
+    db_path: str | Path = "launch_guard.db",
+    fast_db_path: str | Path = "launch_guard_fast_prices.db",
+) -> dict[str, Any] | None:
+    """Append one line describing a closed paper position: why it exited, the
+    pool's liquidity and trading at entry and at exit, the best gain it reached
+    and its 5-second price path as % from the entry price, to tell a liquidity
+    pull from a big seller from a slow bleed. Never raises; None when the review
+    has no fill."""
+    fill = review.get("fill")
+    if not isinstance(fill, dict):
+        return None
+    mint = str(review.get("mint") or fill.get("mint"))
+    try:
+        opened = datetime.fromisoformat(str(fill["opened_at"])).timestamp()
+        closed = datetime.fromisoformat(str(fill["closed_at"])).timestamp()
+    except (KeyError, ValueError, TypeError):
+        return None
+    entry_price = float(fill.get("entry_price") or 0)
+    track: list[list[float]] = []
+    entry_row = exit_row = None
+    try:
+        connection = _read_only(fast_db_path)
+        try:
+            for at, price in connection.execute(
+                    "SELECT at, price FROM jup_prices WHERE mint = ? AND at BETWEEN ? "
+                    "AND ? ORDER BY at", (mint, opened - 5, closed + 5)):
+                if entry_price > 0:
+                    track.append([round(at - opened, 1),
+                                 round((float(price) / entry_price - 1) * 100, 1)])
+        finally:
+            connection.close()
+    except (sqlite3.Error, OSError, TypeError, ValueError):
+        pass
+    try:
+        connection = _read_only(db_path)
+        try:
+            entry_row = _board_row_near(connection, mint, opened, 90)
+            exit_row = _board_row_near(connection, mint, closed, 90)
+        finally:
+            connection.close()
+    except (sqlite3.Error, OSError):
+        pass
+    entry_liquidity = entry_row[1] if entry_row else None
+    exit_liquidity = review.get("liquidity_usd") or (exit_row[1] if exit_row else None)
+    peak = review.get("post_entry_peak")
+    reasons = review.get("reasons") or []
+    line = {
+        "at": datetime.fromtimestamp(closed).astimezone().isoformat(timespec="seconds"),
+        "agent": agent_id, "mint": mint, "state": review.get("state"),
+        "reason": str(reasons[-1])[:200] if reasons else None,
+        "return_pct": round(float(fill.get("return_pct") or 0), 2),
+        "hold_s": round(float(fill.get("holding_seconds") or 0)),
+        "peak_gain_pct": (round((float(peak) / entry_price - 1) * 100, 1)
+                          if peak and entry_price > 0 else None),
+        "liquidity_entry_usd": None if entry_liquidity is None else round(entry_liquidity),
+        "liquidity_exit_usd": None if not exit_liquidity else round(float(exit_liquidity)),
+        "liquidity_change_pct": (
+            round((float(exit_liquidity) / float(entry_liquidity) - 1) * 100, 1)
+            if entry_liquidity and exit_liquidity else None),
+        "buys_m5_exit": exit_row[3] if exit_row else None,
+        "sells_m5_exit": exit_row[4] if exit_row else None,
+        "volume_m5_exit_usd": None if not exit_row else round(float(exit_row[2])),
+        "path_5s": track[-40:],
+    }
+    try:
+        with Path(path).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(line) + "\n")
+    except OSError as exc:
+        LOGGER.warning("exit context not written: %s", exc)
+    return line
 
 
 def lookups_enabled() -> bool:

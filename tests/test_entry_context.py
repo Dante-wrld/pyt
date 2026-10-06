@@ -264,3 +264,62 @@ def test_entry_premium(tmp_path):
     assert entry_premium(db, "NOPE", 1.0, now) is None
     assert entry_premium(tmp_path / "missing.db", "A", 1.0, now) is None
     assert entry_premium(db, "A", 0.0, now) is None
+
+
+# --- exit context ---------------------------------------------------------------
+
+def _exit_dbs(tmp_path, opened, closed, mint="X" * 44):
+    board = tmp_path / "board.db"
+    c = sqlite3.connect(board)
+    c.execute("CREATE TABLE board_samples (at REAL, chain TEXT, mint TEXT, price REAL, "
+              "volume_m5_usd REAL, buys_m5 INT, sells_m5 INT, liquidity_usd REAL)")
+    c.execute("INSERT INTO board_samples VALUES (?, 'solana', ?, 1.0, 5000, 90, 70, 20000)",
+              (opened + 2, mint))
+    c.execute("INSERT INTO board_samples VALUES (?, 'solana', ?, 0.8, 9000, 120, 190, 15000)",
+              (closed - 3, mint))
+    c.commit(); c.close()
+    fast = tmp_path / "fast.db"
+    c = sqlite3.connect(fast)
+    c.execute("CREATE TABLE jup_prices (at REAL, latency_ms REAL, mint TEXT, price REAL, block_id INT)")
+    for i, price in enumerate((1.0, 1.01, 1.02, 0.82)):
+        c.execute("INSERT INTO jup_prices VALUES (?, 50, ?, ?, NULL)", (opened + 5 * i, mint, price))
+    c.commit(); c.close()
+    return board, fast
+
+
+def test_record_exit_describes_the_dump(tmp_path):
+    from datetime import datetime, timezone
+
+    from solana_launch_guard.entry_context import record_exit
+    opened = time.time() - 60
+    closed = opened + 20
+    board, fast = _exit_dbs(tmp_path, opened, closed)
+    review = {
+        "mint": "X" * 44, "state": "EXIT", "reasons": ["return -18.00%", "hard stop"],
+        "liquidity_usd": 15000, "post_entry_peak": 1.02,
+        "fill": {"mint": "X" * 44, "return_pct": -18.0, "holding_seconds": 20,
+                 "entry_price": 1.0,
+                 "opened_at": datetime.fromtimestamp(opened, timezone.utc).isoformat(),
+                 "closed_at": datetime.fromtimestamp(closed, timezone.utc).isoformat()},
+    }
+    out = tmp_path / "exits.jsonl"
+    line = record_exit(out, "young-big-v1", review, db_path=board, fast_db_path=fast)
+    assert line["reason"] == "hard stop" and line["return_pct"] == -18.0
+    assert line["peak_gain_pct"] == 2.0
+    assert (line["liquidity_entry_usd"], line["liquidity_exit_usd"]) == (20000, 15000)
+    assert line["liquidity_change_pct"] == -25.0
+    assert (line["buys_m5_exit"], line["sells_m5_exit"]) == (120, 190)
+    assert line["path_5s"][0] == [0.0, 0.0] and line["path_5s"][-1][1] == -18.0
+    assert json.loads(out.read_text())["agent"] == "young-big-v1"
+
+
+def test_record_exit_never_raises_and_skips_a_review_without_a_fill(tmp_path):
+    from solana_launch_guard.entry_context import record_exit
+    assert record_exit(tmp_path / "e.jsonl", "a", {"mint": "M", "state": "HOLD"}) is None
+    line = record_exit(tmp_path / "e.jsonl", "a", {
+        "mint": "M", "state": "EXIT", "reasons": [],
+        "fill": {"opened_at": "2026-10-05T10:00:00+00:00",
+                 "closed_at": "2026-10-05T10:00:30+00:00", "entry_price": 1.0,
+                 "return_pct": -3, "holding_seconds": 30}},
+        db_path=tmp_path / "nope.db", fast_db_path=tmp_path / "nope2.db")
+    assert line is not None and line["path_5s"] == [] and line["liquidity_entry_usd"] is None
