@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import ssl
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Awaitable, Callable
@@ -368,8 +369,119 @@ class WalletWatcher:
         self.callback = callback
         self._seen: set[tuple[str, str]] = set()
         self._ssl = ssl.create_default_context(cafile=certifi.where())
+        # Transactions the RPC would not return yet. The public Solana node
+        # answers most getTransaction calls with HTTP 429 once several wallets
+        # are busy, and a lookup that failed after a few quick retries used to be
+        # dropped for good (44 of 45 recent lookups failed in one test, so most of a
+        # leader's trades - 9 ZCAT buys of $2,000 among them - never reached the
+        # database). They now wait here and are retried on a slower schedule.
+        self._pending: dict[tuple[str, str], dict[str, float]] = {}
+        self._started = time.time()
+        self._last_fetch = 0.0
+        self._fetch_lock = asyncio.Lock()
+
+    RETRY_DELAYS = (5.0, 15.0, 30.0, 60.0, 120.0, 240.0)
+    MIN_FETCH_GAP_SECONDS = 0.6
+    RECONCILE_SECONDS = 90.0
+    RECONCILE_LIMIT = 25
+    RETRIES_PER_PASS = 3
+
+    async def _fetch(self, signature: str) -> dict[str, Any] | None:
+        async with self._fetch_lock:
+            wait = self.MIN_FETCH_GAP_SECONDS - (time.monotonic() - self._last_fetch)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            try:
+                return await self.rpc.get_transaction(signature)
+            finally:
+                self._last_fetch = time.monotonic()
+
+    async def _handle_signature(
+        self, wallet: str, signature: str, slot: int, *, attempts: int = 0
+    ) -> bool:
+        """Fetch and parse one transaction; if the RPC will not return it, keep it
+        for a later retry. True once its trades were delivered."""
+        key = (wallet, signature)
+        transaction = await self._fetch(signature)
+        if transaction is None:
+            if attempts < len(self.RETRY_DELAYS):
+                self._pending[key] = {
+                    "slot": float(slot), "attempts": float(attempts + 1),
+                    "due": time.time() + self.RETRY_DELAYS[attempts]}
+            else:
+                self._pending.pop(key, None)
+                LOGGER.warning("Giving up on transaction %s of wallet %s after %d tries",
+                               signature[:12], wallet[:8], attempts + 1)
+            return False
+        self._pending.pop(key, None)
+        for trade in parse_wallet_trades(transaction, wallet, signature, slot):
+            await self.callback(trade)
+        return True
+
+    async def retry_due(self, now: float | None = None) -> int:
+        """Retry the oldest due lookups (a few per pass, so the retries cannot
+        themselves trigger the rate limit). Returns how many succeeded."""
+        at = time.time() if now is None else now
+        due = sorted((k for k, v in self._pending.items() if v["due"] <= at),
+                     key=lambda k: self._pending[k]["due"])
+        done = 0
+        for wallet, signature in due[: self.RETRIES_PER_PASS]:
+            entry = self._pending[(wallet, signature)]
+            if await self._handle_signature(
+                wallet, signature, int(entry["slot"]), attempts=int(entry["attempts"])
+            ):
+                done += 1
+        return done
+
+    async def reconcile_once(self, now: float | None = None) -> int:
+        """Safety net: list each wallet's latest signatures and queue any the
+        websocket never delivered (a disconnect, a dropped log). Signatures older
+        than this watcher's start are only marked seen, so a restart does not
+        re-fetch history. Returns how many were queued."""
+        at = time.time() if now is None else now
+        queued = 0
+        for wallet in self.wallets:
+            try:
+                signatures = await self.rpc.signatures_for_address(
+                    wallet, limit=self.RECONCILE_LIMIT)
+            except (ConnectionError, ValueError):
+                continue
+            for item in signatures:
+                signature = str(item.get("signature") or "")
+                key = (wallet, signature)
+                if not signature or item.get("err") is not None or key in self._seen:
+                    continue
+                self._seen.add(key)
+                block_time = item.get("blockTime")
+                if isinstance(block_time, (int, float)) and block_time < self._started - 120:
+                    continue
+                self._pending[key] = {"slot": float(item.get("slot") or 0),
+                                      "attempts": 0.0, "due": at}
+                queued += 1
+        return queued
+
+    async def _background(self) -> None:
+        last_reconcile = time.time()
+        while True:
+            await asyncio.sleep(3.0)
+            try:
+                await self.retry_due()
+                if time.time() - last_reconcile >= self.RECONCILE_SECONDS:
+                    last_reconcile = time.time()
+                    await self.reconcile_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the safety net must not die
+                LOGGER.warning("Wallet watcher background pass failed: %s", exc)
 
     async def run_forever(self) -> None:
+        background = asyncio.create_task(self._background())
+        try:
+            await self._run_forever()
+        finally:
+            background.cancel()
+
+    async def _run_forever(self) -> None:
         backoff = 1
         while True:
             try:
@@ -435,17 +547,8 @@ class WalletWatcher:
                             self._seen.clear()
                             self._seen.add(key)
 
-                        transaction = await self.rpc.get_transaction(signature)
-                        if transaction is None:
-                            LOGGER.debug("Transaction unavailable: %s", signature)
-                            continue
-                        for trade in parse_wallet_trades(
-                            transaction,
-                            matched_wallet,
-                            signature,
-                            int(context.get("slot") or 0),
-                        ):
-                            await self.callback(trade)
+                        await self._handle_signature(
+                            matched_wallet, signature, int(context.get("slot") or 0))
                     backoff = 1
             except asyncio.CancelledError:
                 raise
