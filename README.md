@@ -31,3 +31,6 @@ Replay returns use the first price sample that crosses the take, stop or max-hol
 
 ## Not included
 Leader-wallet signals, raw wallet trades, logs, and entry contexts from before Oct 4 are not in this branch, and price paths exist only for the three books above. Samples per bucket are small (14-52 trades); treat differences as hints, not findings.
+
+## Capital top-ups (why cash does not equal starting capital + P&L)
+Paper cash was topped up when a book ran dry: momentum-take-v1 got three +$30 top-ups ($90) and hunter-v1 one (+$30). `books_summary.json` now lists `capital_topups_usd`; for example momentum-take-v1: 40 + 90 - 86.45 = 43.55 cash. Trade P&L is unaffected by top-ups, so per-trade analysis is fine; do not compute book return from cash vs starting capital without them. (The summary was taken a few trades before the latest status numbers, so totals differ slightly from live reports.)

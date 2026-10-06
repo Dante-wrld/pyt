@@ -139,5 +139,37 @@ def main():
         summarize(name + " | actual", actual)
 
 
+def hunter_trailing_grid():
+    """5) hunter-v1: would selling the moment a post-+20% peak falls X% (no wait for
+    sell-pressure confirmation) have beaten what the book actually did? Uses the
+    price paths up to 15 min after entry; a trade whose trigger is not hit keeps its
+    actual result. Mostly 33-second samples, so coarse. No cost is modelled for hunter."""
+    paths = load_paths()
+    rows = []
+    for t in load_trades("hunter-v1"):
+        o, c, p0 = epoch(t["opened_at"]), epoch(t["closed_at"]), float(t["entry_price"] or 0)
+        pts = [r for r in paths.get(t["mint"], []) if o < r[0] <= c + 5]
+        if p0 > 0 and len(pts) >= 3:
+            rows.append((t, p0, pts))
+    print(f"\n5) hunter-v1 hard trailing stop (arm +20%, hard stop -20%), {len(rows)} trades with price paths")
+    actual = sum(float(t["realized_pnl_usd"]) for t, _, _ in rows)
+    print(f"  actual (confirmed exits)                         total ${actual:+7.2f}")
+    for dd in (8, 10, 12, 15, 20, 25):
+        delta = 0.0
+        changed = 0
+        for t, p0, pts in rows:
+            peak, hit = p0, None
+            for _, p, _ in pts:
+                peak = max(peak, p)
+                if (p / p0 - 1) * 100 <= -20 or ((peak / p0 - 1) * 100 >= 20 and (peak - p) / peak * 100 >= dd):
+                    hit = (p / p0 - 1) * 100
+                    break
+            if hit is not None:
+                delta += (hit - float(t["return_pct"])) / 100 * float(t["entry_value_usd"])
+                changed += abs(hit - float(t["return_pct"])) > 1e-9
+        print(f"  sell at once on {dd:2d}% fall from the peak           changes {changed:3d} trades, ${delta:+6.2f} vs actual")
+
+
 if __name__ == "__main__":
     main()
+    hunter_trailing_grid()
