@@ -13,7 +13,8 @@ that instead.
 Each cycle it picks the fresh mints (under FAST_PRICES_MAX_AGE_MINUTES old, from
 the recommendations snapshot, plus anything a paper book holds or closed a trade
 on in the last FAST_PRICES_TRACK_TRADED_HOURS, default 6, so what a token does
-after our exit is recorded too), prices them in
+after our exit is recorded too, and every token that graduated in the last
+FAST_PRICES_TRACK_GRADUATED_MINUTES, default 30, board or not), prices them in
 batched Jupiter requests and writes launch_guard_fast_prices.db:
 
   jup_prices(at, latency_ms, mint, price, block_id)
@@ -88,6 +89,38 @@ def recently_traded_mints(
                 if isinstance(mint, str) and now - closed <= hours * 3600:
                     latest[mint] = max(latest.get(mint, 0.0), closed)
     return sorted(latest, key=lambda m: -latest[m])
+
+
+def recent_graduated_mints(path: str | Path, now: float, minutes: float) -> list[str]:
+    """Mints that migrated to a real pool in the last `minutes` (from the graduation
+    log), newest first. They are recorded whether or not the scorer let them onto the
+    board, so a rule that rejects tokens at graduation (creator buy above 5 SOL, a
+    stale curve price) can be judged on the seconds-to-minutes path the books trade,
+    not on the hour-scale outcome tracker. Tolerates a missing file and bad lines."""
+    if minutes <= 0:
+        return []
+    try:
+        with Path(path).open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - 400_000))
+            lines = handle.read().decode("utf-8", errors="ignore").splitlines()
+    except OSError:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+            at, mint = float(row["at"]), row["mint"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if now - at > minutes * 60:
+            break
+        if isinstance(mint, str) and mint and mint not in seen and at <= now + 60:
+            seen.add(mint)
+            found.append(mint)
+    return found
 
 
 def select_mints(
@@ -242,6 +275,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     heartbeat = _env_float("FAST_PRICES_HEARTBEAT_SECONDS", 30.0)
     keep_seconds = _env_float("FAST_PRICES_KEEP_DAYS", 7.0) * 86400
     track_hours = _env_float("FAST_PRICES_TRACK_TRADED_HOURS", 6.0)
+    grad_minutes = _env_float("FAST_PRICES_TRACK_GRADUATED_MINUTES", 30.0)
+    grad_path = os.getenv("GRADUATION_LOG_PATH", "launch_guard_graduations.jsonl")
     snapshot_path = os.getenv(
         "RECOMMENDATION_SNAPSHOT_PATH", "launch_guard_recommendations.json")
     store = FastPriceStore(args.db)
@@ -256,8 +291,10 @@ def main(argv: Sequence[str] | None = None) -> None:
             held = held_mints(book_paths())
             kept = [m for m in recently_traded_mints(book_paths(), now, track_hours)
                     if m not in set(held)]
+            graduated = [m for m in recent_graduated_mints(grad_path, now, grad_minutes)
+                         if m not in set(held) and m not in set(kept)]
             mints = select_mints(
-                _read_snapshot(snapshot_path), held + kept, now,
+                _read_snapshot(snapshot_path), held + kept + graduated, now,
                 max_age_minutes=max_age, cap=cap)
             if mints:
                 run_cycle(store, fetcher, mints, heartbeat_seconds=heartbeat)

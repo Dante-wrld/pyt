@@ -8,6 +8,7 @@ from solana_launch_guard.fast_prices import (
     FastPriceStore,
     next_interval,
     parse_rows,
+    recent_graduated_mints,
     recently_traded_mints,
     run_cycle,
     select_mints,
@@ -118,3 +119,24 @@ def test_recently_traded_mints(tmp_path):
     assert got == ["NEWEST", "RECENT", "OTHER"]            # most recent first, no duplicates
     assert recently_traded_mints([book], now.timestamp(), 0.1) == ["NEWEST"]
     assert recently_traded_mints([book], now.timestamp(), 0) == []   # off
+
+
+def test_recent_graduated_mints_reads_the_log_within_the_window(tmp_path):
+    import json
+    log = tmp_path / "grad.jsonl"
+    rows = [{"at": NOW - 3000, "mint": "OLD"}, {"at": NOW - 600, "mint": "MID"},
+            {"at": NOW - 60, "mint": "NEW"}, {"at": NOW - 30, "mint": "NEW"}]
+    log.write_text("\n".join([json.dumps(r) for r in rows] + ["not json", ""]) + "\n")
+    assert recent_graduated_mints(log, NOW, 30) == ["NEW", "MID"]          # newest first, deduped
+    assert recent_graduated_mints(log, NOW, 5) == ["NEW"]
+    assert recent_graduated_mints(log, NOW, 0) == []                        # off
+    assert recent_graduated_mints(tmp_path / "missing.jsonl", NOW, 30) == []
+
+
+def test_recent_graduated_mints_ignores_malformed_rows(tmp_path):
+    import json
+    log = tmp_path / "grad.jsonl"
+    log.write_text("\n".join([json.dumps({"at": NOW - 10}), json.dumps({"mint": "X"}),
+                              json.dumps({"at": "x", "mint": "Y"}),
+                              json.dumps({"at": NOW - 20, "mint": "OK"})]) + "\n")
+    assert recent_graduated_mints(log, NOW, 30) == ["OK"]
