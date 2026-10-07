@@ -36,6 +36,7 @@ import logging
 import os
 import time
 from collections.abc import Sequence
+from datetime import datetime
 
 from .agent_capital import CapitalBook
 from .agents import AgentRole
@@ -57,13 +58,20 @@ from .hunter_shadow_strategy import (
     paper_young_buy_minutes,
     paper_young_rebuy_after_minutes,
 )
-from .jupiter_quotes import JupiterQuotes, held_board_rows, without_mints
+from .jupiter_quotes import JupiterQuotes, held_board_rows, jupiter_prices, without_mints
 from .momentum_take_shadow import _env_float, momentum_take_decisions
 from .position_quotes import held_mints
 from .swing_strategy import _read_snapshot
 from .wide_fresh_shadow import wide_fresh_cycle
 from .wide_shadow import paper_daily_loss_usd, paper_order_usd
 from .young_big_shadow import young_big_max_token_age_minutes, young_big_policy
+from .young_rebuy import (
+    DEFAULT_WATCH_PATH,
+    REBUY_DECISION,
+    RebuyConfig,
+    RebuyWatcher,
+    execute_rebuy,
+)
 
 LOGGER = logging.getLogger("solana_launch_guard.young_trail")
 
@@ -71,10 +79,12 @@ TRAIL_AGENT_ID = "young-trail-v1"
 DIP_AGENT_ID = "young-dip-v1"
 STEP_AGENT_ID = "young-step-v1"
 GUARD_AGENT_ID = "young-guard-v1"
+REBUY_AGENT_ID = "young-rebuy-v1"
 DEFAULT_TRAIL_BOOK = "launch_guard_young_trail_capital.json"
 DEFAULT_DIP_BOOK = "launch_guard_young_dip_capital.json"
 DEFAULT_STEP_BOOK = "launch_guard_young_step_capital.json"
 DEFAULT_GUARD_BOOK = "launch_guard_young_guard_capital.json"
+DEFAULT_REBUY_BOOK = "launch_guard_young_rebuy_capital.json"
 FAST_PRICES_DB = os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
 
 
@@ -130,6 +140,12 @@ class YoungGuardCapitalBook(CapitalBook):
     )
 
 
+class YoungRebuyCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (REBUY_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 def young_guard_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
     """young-big's entries with no take-profit and one floor: the entry stop's distance
     (YOUNG_GUARD_TRAIL_PCT points, default 10) behind the peak, never under the entry
@@ -179,7 +195,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         prog="launch-guard-young-trail",
         description="young-trail-v1 / young-dip-v1: paper-only young-big variants "
         "(never trades real money)")
-    parser.add_argument("--variant", choices=("trail", "dip", "step", "guard"), required=True)
+    parser.add_argument("--variant", choices=("trail", "dip", "step", "guard", "rebuy"), required=True)
     parser.add_argument("--book", default=None)
     parser.add_argument(
         "--interval", type=float,
@@ -193,16 +209,19 @@ def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     dip = args.variant == "dip"
     step = args.variant == "step"
-    guard = args.variant == "guard"
-    agent_id = (DIP_AGENT_ID if dip else STEP_AGENT_ID if step
+    guard = args.variant in ("guard", "rebuy")      # young-rebuy-v1 runs young-guard's rules
+    rebuy = args.variant == "rebuy"
+    agent_id = (DIP_AGENT_ID if dip else STEP_AGENT_ID if step else REBUY_AGENT_ID if rebuy
                 else GUARD_AGENT_ID if guard else TRAIL_AGENT_ID)
     book_path = args.book or (
         os.getenv("YOUNG_DIP_BOOK_PATH", DEFAULT_DIP_BOOK) if dip
         else os.getenv("YOUNG_STEP_BOOK_PATH", DEFAULT_STEP_BOOK) if step
+        else os.getenv("YOUNG_REBUY_BOOK_PATH", DEFAULT_REBUY_BOOK) if rebuy
         else os.getenv("YOUNG_GUARD_BOOK_PATH", DEFAULT_GUARD_BOOK) if guard
         else os.getenv("YOUNG_TRAIL_BOOK_PATH", DEFAULT_TRAIL_BOOK))
     book = (YoungDipCapitalBook if dip else YoungStepCapitalBook if step
-            else YoungGuardCapitalBook if guard else YoungTrailCapitalBook)(book_path)
+            else YoungRebuyCapitalBook if rebuy else YoungGuardCapitalBook if guard
+            else YoungTrailCapitalBook)(book_path)
     book.initialize(40)  # four $10 positions, as young-big-v1
     if args.status:
         payload = book.load() or {}
@@ -219,9 +238,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     decisions = momentum_take_decisions()
     max_open = int(_env_float("YOUNG_BIG_MAX_OPEN_POSITIONS", 4))
     max_change = young_dip_max_prior_change_pct() if dip else None
+    watcher = (RebuyWatcher(RebuyConfig.from_env(),
+                            os.getenv("YOUNG_REBUY_WATCH_PATH", DEFAULT_WATCH_PATH))
+               if rebuy else None)
     snapshot_path = os.getenv(
         "RECOMMENDATION_SNAPSHOT_PATH", "launch_guard_recommendations.json")
     exit_text = (
+        ("young-guard rules plus a re-buy after the pullback: " if rebuy else "") +
         f"peak trail {policy.peak_trail_pts:g} points behind the peak with a "
         f"{policy.step_confirm_readings}-poll guard on the whole floor (no take)" if guard else
         f"step ladder every +{policy.step_ratchet_pct:g}% with a {policy.step_giveback_pct:g}% "
@@ -238,6 +261,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     while True:
         try:
             snapshot = _read_snapshot(snapshot_path)
+            symbols = {m: str(p.get("symbol") or m[:8]) for m, p in (
+                (book.load() or {}).get("agents", {}).get(agent_id, {})
+                .get("positions", {})).items()}
             held = held_mints([book_path])
             jupiter.board_rows.update(held_board_rows(snapshot, held))
             snapshot = without_mints(snapshot, held)
@@ -270,8 +296,40 @@ def main(argv: Sequence[str] | None = None) -> None:
             for review in result["exits"]:
                 if "fill" in review:
                     record_exit(exit_context_path(), agent_id, review)
+                    if watcher is not None:
+                        fill = review["fill"]
+                        entry_price = float(fill.get("entry_price") or 0)
+                        try:
+                            exit_at = datetime.fromisoformat(str(fill["closed_at"])).timestamp()
+                        except (KeyError, ValueError):
+                            exit_at = time.time()
+                        if watcher.on_exit(
+                                mint=review["mint"],
+                                symbol=symbols.get(review["mint"], review["mint"][:8]),
+                                exit_price=entry_price * (1 + float(review.get("return_pct") or 0) / 100),
+                                exit_at=exit_at, return_pct=float(fill.get("return_pct") or 0),
+                                was_rebuy=fill.get("decision") == REBUY_DECISION):
+                            LOGGER.info("YOUNG-REBUY WATCH %s stopped out at %+.1f%%",
+                                        review["mint"][:8], float(fill.get("return_pct") or 0))
                     LOGGER.info("%s SELL %s %s %s", agent_id.upper(), review["mint"][:8],
                                 review["state"], review["reasons"][-1])
+            if watcher is not None and watcher.active:
+                for trigger in watcher.step(jupiter_prices(watcher.mints())):
+                    opened = execute_rebuy(book, agent_id, trigger, order_usd=order_usd,
+                                           max_open=max_open)
+                    if opened is not None:
+                        if venue_lookup is not None:
+                            record_entry(context_path(), agent_id, {
+                                "mint": trigger["mint"], "symbol": trigger["symbol"],
+                                "decision": REBUY_DECISION, "price": trigger["price"],
+                                "board_price": trigger["price"], "venue": None,
+                                "pair_created_at_ms": None})
+                        LOGGER.info(
+                            "YOUNG-REBUY BUY %s @ %s: %.0f%% pullback, now %+.1f%% vs the stop, "
+                            "bounced %.0f%% off the low, %.0f s after the exit",
+                            trigger["symbol"], trigger["price"], trigger["pullback_pct"],
+                            trigger["vs_exit_pct"],
+                            (trigger["price"] / trigger["low"] - 1) * 100, trigger["waited_s"])
             if result["entry"]:
                 entry = result["entry"]
                 if venue_lookup is not None:
@@ -283,7 +341,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             LOGGER.warning("%s cycle skipped: %s", agent_id, exc)
         if args.once:
             return
-        flat = not held_mints([book_path])
+        flat = not held_mints([book_path]) and not (watcher is not None and watcher.active)
         time.sleep(max(args.interval, 15.0) if flat else fast_interval)
 
 
