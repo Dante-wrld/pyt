@@ -116,11 +116,11 @@ def _confirm_step_breach(agent_id: str, mint: str, review: dict[str, Any],
         _STEP_BREACHES.pop(key, None)
         review["state"] = "EXIT"
         review["reasons"].append(
-            f"step ladder: under the floor for {count} polls in a row")
+            f"under the floor for {count} polls in a row (wobble guard)")
     else:
         _STEP_BREACHES[key] = count
         review["reasons"].append(
-            f"step ladder: under the floor, poll {count} of {policy.step_confirm_readings}")
+            f"under the floor, poll {count} of {policy.step_confirm_readings} (wobble guard)")
 
 
 async def wide_cycle(
