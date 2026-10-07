@@ -13,6 +13,7 @@ from solana_launch_guard.momentum_take_shadow import (
     momentum_take_decisions,
     momentum_take_policy,
 )
+from solana_launch_guard.wide_fresh_shadow import wide_fresh_cycle
 from solana_launch_guard.wide_shadow import WIDE_AGENT_ID, wide_cycle
 
 from test_hunter_shadow_strategy import candidate
@@ -532,3 +533,52 @@ def test_the_premium_check_never_blocks_when_unknown_or_off(book, tmp_path):
     other = MomentumTakeCapitalBook(tmp_path / "other.json")
     other.initialize(30)
     assert run(other, 50.0, 0.0)["entry"] is not None            # limit 0 = off
+
+
+# --- re-entry cooldown ---------------------------------------------------------------
+
+def _cooldown_book(tmp_path, minutes_ago):
+    from datetime import UTC, datetime, timedelta
+
+    from solana_launch_guard.momentum_take_shadow import MomentumTakeCapitalBook
+
+    book = MomentumTakeCapitalBook(tmp_path / "cooldown.json")
+    book.initialize(40)
+    book.reserve_shadow_buy(agent_id=MOMENTUM_TAKE_AGENT_ID, mint="M" * 44, symbol="MMM",
+                            amount_usd=10.0, entry_price=1.0, price_currency="USD",
+                            max_order_usd=10.0)
+    book.mark_shadow_position(MOMENTUM_TAKE_AGENT_ID, "M" * 44, 1.06)
+    book.close_shadow_position(MOMENTUM_TAKE_AGENT_ID, "M" * 44)
+    payload = book.load()
+    closed = (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat()
+    for fill in payload["agents"][MOMENTUM_TAKE_AGENT_ID]["completed_trades"]:
+        fill["closed_at"] = closed
+    book._write(payload)
+    return book
+
+
+def _reentry(book, cooldown):
+    import asyncio
+
+    async def fetch(mints):
+        return {}
+
+    return asyncio.run(wide_fresh_cycle(
+        book, snapshot([momentum()]), policy=momentum_take_policy(),
+        decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=MOMENTUM_TAKE_AGENT_ID,
+        order_usd=10.0, reentry_cooldown_minutes=cooldown))["entry"]
+
+
+def test_a_token_just_sold_waits_out_the_cooldown(tmp_path):
+    book = _cooldown_book(tmp_path, minutes_ago=2)
+    assert _reentry(book, 5) is None
+
+
+def test_after_the_cooldown_the_token_can_be_bought_again(tmp_path):
+    book = _cooldown_book(tmp_path, minutes_ago=7)
+    assert _reentry(book, 5) is not None
+
+
+def test_a_zero_cooldown_is_off(tmp_path):
+    book = _cooldown_book(tmp_path, minutes_ago=0)
+    assert _reentry(book, 0) is not None

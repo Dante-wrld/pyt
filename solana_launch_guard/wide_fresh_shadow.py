@@ -44,12 +44,14 @@ from .hunter_shadow_strategy import (
     assess_entry,
     assess_exit,
     chase_block_reason,
+    last_exit_epoch,
     paper_min_token_age_minutes,
     paper_rug_block_hours,
     paper_rug_loss_pct,
     paper_young_buy_minutes,
     paper_young_rebuy_after_minutes,
     reentry_block_reason,
+    reentry_cooldown_reason,
     too_old_reason,
     too_young_reason,
 )
@@ -203,6 +205,7 @@ async def wide_fresh_cycle(
     max_volatility_pct: float = 0.0,
     entry_premium_check: Callable[[str, float], float | None] | None = None,
     max_entry_premium_pct: float = 0.0,
+    reentry_cooldown_minutes: float = 0.0,
 ) -> dict[str, Any]:
     """Same as wide_shadow.wide_cycle, plus the fresh-setup re-entry gate on
     top of the shared re-entry rule. `agent_id` lets another paper book
@@ -271,6 +274,7 @@ async def wide_fresh_cycle(
     account = payload.get("agents", {}).get(agent_id, {})
     held = set(account.get("positions", {}))
     gate = account.get("fresh_gate", {})
+    completed_trades = account.get("completed_trades", [])
     daily = book.daily_realized_pnl(agent_id)
     if (len(held) < max_open_positions
             and float(account.get("cash_usd", 0)) >= order_usd
@@ -291,6 +295,10 @@ async def wide_fresh_cycle(
             blocked_fresh = fresh_setup_reason(
                 gate, mint, decision, candidate, now=at)
             if blocked_fresh is not None:
+                continue
+            if reentry_cooldown_minutes > 0 and reentry_cooldown_reason(
+                    last_exit_epoch(completed_trades, mint), at,
+                    reentry_cooldown_minutes) is not None:
                 continue
             review = assess_entry(candidate, policy)
             if review["state"] != "BUY_READY":

@@ -17,6 +17,12 @@ capital book, with two exit changes applied only here:
   - MOMENTUM_TAKE_PCT (default 4): sell the whole position at this gain
     (ShadowRecoveryPolicy.early_take_pct).
   - MOMENTUM_TAKE_STAGNATION_SECONDS (default 1800): stagnation window.
+  - MOMENTUM_TAKE_REENTRY_COOLDOWN_MINUTES (default 5, 0 = off): no new entry in a token within
+    this many minutes of this book's last exit from it. On 419 trades since Oct 1 the
+    re-entries within 5 minutes lost $40 (the book was -$75; a 5-minute wait would have
+    made it -$39), nearly all of it re-buying a token right after taking profit on it;
+    on the 120 trades since the Oct 5 filters it is neutral (+$2). Longer waits (30-60
+    min) added nothing.
   - MOMENTUM_TAKE_STOP_LOSS_PCT (default: the shared STOP_LOSS_PCT): hard stop.
   - MOMENTUM_TAKE_MAX_HOLD_SECONDS (default 0 = off): sell whatever is left after
     this long, regardless of momentum.
@@ -265,6 +271,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                         FAST_PRICES_DB, mint, price, time.time()),
                     max_entry_premium_pct=_env_float(
                         "MOMENTUM_TAKE_MAX_ENTRY_PREMIUM_PCT", 1.0),
+                    reentry_cooldown_minutes=_env_float(
+                        "MOMENTUM_TAKE_REENTRY_COOLDOWN_MINUTES", 5.0),
                 )
             )
             for review in result["exits"]:
