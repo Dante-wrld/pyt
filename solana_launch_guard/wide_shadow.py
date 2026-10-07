@@ -97,6 +97,32 @@ def wide_decisions() -> tuple[str, ...]:
     return chosen or DEFAULT_WIDE_DECISIONS
 
 
+
+# Consecutive polls a held position has sat under its step-ladder floor, per
+# (agent, mint). In memory on purpose: a restart only restarts the count.
+_STEP_BREACHES: dict[tuple[str, str], int] = {}
+
+
+def _confirm_step_breach(agent_id: str, mint: str, review: dict[str, Any],
+                         policy: Any) -> None:
+    """Turn a step-ladder breach into an exit once it has lasted
+    policy.step_confirm_readings polls in a row; a recovery resets the count."""
+    key = (agent_id, mint)
+    if review.get("state") in {"EXIT", "EMERGENCY_EXIT"} or not review.get("step_breach"):
+        _STEP_BREACHES.pop(key, None)
+        return
+    count = _STEP_BREACHES.get(key, 0) + 1
+    if count >= policy.step_confirm_readings:
+        _STEP_BREACHES.pop(key, None)
+        review["state"] = "EXIT"
+        review["reasons"].append(
+            f"step ladder: under the floor for {count} polls in a row")
+    else:
+        _STEP_BREACHES[key] = count
+        review["reasons"].append(
+            f"step ladder: under the floor, poll {count} of {policy.step_confirm_readings}")
+
+
 async def wide_cycle(
     book: CapitalBook, snapshot: dict[str, Any], *,
     policy: ShadowRecoveryPolicy,
@@ -142,6 +168,7 @@ async def wide_cycle(
         marked = book.mark_shadow_position(agent_id, mint, price)
         review = assess_exit(marked, quote, policy, now=at)
         review["mint"] = mint
+        _confirm_step_breach(agent_id, mint, review, policy)
         state = review["state"]
         if state in {"EXIT", "EMERGENCY_EXIT"}:
             fraction, stage = 1.0, "EXIT"

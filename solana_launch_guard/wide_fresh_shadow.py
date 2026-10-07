@@ -62,6 +62,7 @@ from .swing_strategy import (
 )
 from .wide_shadow import (
     DEFAULT_WIDE_DECISIONS,
+    _confirm_step_breach,
     paper_daily_loss_usd,
     paper_order_usd,
     wide_decisions,
@@ -240,6 +241,7 @@ async def wide_fresh_cycle(
         marked = book.mark_shadow_position(agent_id, mint, price)
         review = assess_exit(marked, quote, policy, now=at)
         review["mint"] = mint
+        _confirm_step_breach(agent_id, mint, review, policy)
         state = review["state"]
         if state in {"EXIT", "EMERGENCY_EXIT"}:
             fraction, stage = 1.0, "EXIT"

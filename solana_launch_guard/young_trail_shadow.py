@@ -109,10 +109,17 @@ def young_step_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecover
         raise ValueError(
             "YOUNG_STEP_PCT must be positive, YOUNG_STEP_GIVEBACK_PCT between 0 and 100 "
             "and YOUNG_STEP_MAX_HOLD_SECONDS positive")
+    confirm = int(_env_float("YOUNG_STEP_CONFIRM_READINGS", 2.0))
+    deep = _env_float("YOUNG_STEP_DEEP_GAP_PCT", 7.0)
+    if confirm < 1 or deep < 0:
+        raise ValueError(
+            "YOUNG_STEP_CONFIRM_READINGS must be at least 1 and YOUNG_STEP_DEEP_GAP_PCT "
+            "must not be negative")
     return dataclasses.replace(
         young_big_policy(base), early_take_pct=0.0, max_hold_seconds=hold,
         stagnation_window_seconds=max(hold * 2, 1800.0),
-        step_ratchet_pct=step, step_giveback_pct=giveback)
+        step_ratchet_pct=step, step_giveback_pct=giveback,
+        step_confirm_readings=confirm, step_deep_gap_pct=deep)
 
 
 def young_trail_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:

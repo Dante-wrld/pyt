@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import time
 
@@ -132,13 +133,16 @@ from solana_launch_guard.young_trail_shadow import (  # noqa: E402
 )
 
 
-def _step(price, *, peak, age=60, **quote):
-    return _exit(price, age, peak=peak, policy=young_step_policy(), **quote)
+def _step(price, *, peak, age=60, confirm=1, **quote):
+    # the ladder geometry tests ask for an immediate exit; the wobble guard has its own
+    policy = dataclasses.replace(young_step_policy(), step_confirm_readings=confirm)
+    return _exit(price, age, peak=peak, policy=policy, **quote)
 
 
 def test_step_policy_defaults_and_validation(monkeypatch):
     policy = young_step_policy()
     assert (policy.step_ratchet_pct, policy.step_giveback_pct) == (7.0, 5.0)
+    assert (policy.step_confirm_readings, policy.step_deep_gap_pct) == (2, 7.0)
     assert policy.early_take_pct == 0 and policy.max_hold_seconds == 900.0
     assert policy.stop_loss_pct == 10.0
     assert young_big_policy().step_ratchet_pct == 0 and young_trail_policy().step_ratchet_pct == 0
@@ -197,3 +201,67 @@ def test_the_step_book_is_its_own_agent(tmp_path):
     book = YoungStepCapitalBook(tmp_path / "s.json")
     book.initialize(40)
     assert set(book.load()["agents"]) == {STEP_AGENT_ID}
+
+
+# --- the wobble guard ---------------------------------------------------------------
+
+from solana_launch_guard import wide_shadow  # noqa: E402
+
+
+def test_one_reading_under_the_floor_is_only_a_breach_with_the_guard_on():
+    review = _step(1.01, peak=1.075, confirm=2)             # floor 1.0165: just under it
+    assert review["state"] != "EXIT" and review["step_breach"] is True
+
+
+def test_a_deep_gap_under_the_floor_exits_at_once_even_with_the_guard():
+    review = _step(0.93, peak=1.075, confirm=2)             # floor 1.0165, 7% under = 0.945
+    assert review["state"] == "EXIT" and "step ladder" in " ".join(review["reasons"])
+
+
+def test_above_the_floor_there_is_no_breach():
+    assert _step(1.02, peak=1.075, confirm=2)["step_breach"] is False
+
+
+def _hold_cycle(book, price, peak):
+    async def fetch(mints):
+        return {}
+    snapshot = json.loads(json.dumps({"generated_at": time.time(), "candidates": [
+        momentum(pair_created_at_ms=int((time.time() - 600) * 1000), price=price,
+                 peak_price=peak, quoted_at=time.time())]}))
+    return asyncio.run(wide_fresh_cycle(
+        book, snapshot, policy=young_step_policy(), decisions=("MOMENTUM BUY",),
+        fetch_quotes=fetch, agent_id=STEP_AGENT_ID, order_usd=10.0,
+        max_token_age_minutes=30))
+
+
+def _open_step_position(tmp_path):
+    book = YoungStepCapitalBook(tmp_path / "step_cycle.json")
+    book.initialize(40)
+    book.reserve_shadow_buy(agent_id=STEP_AGENT_ID, mint="M" * 44, symbol="MMM",
+                            amount_usd=10.0, entry_price=1.0, price_currency="USD",
+                            max_order_usd=10.0)
+    book.mark_shadow_position(STEP_AGENT_ID, "M" * 44, 1.08)    # peak +8%: level 1 earned
+    wide_shadow._STEP_BREACHES.clear()
+    return book
+
+
+def test_two_polls_in_a_row_under_the_floor_sell(tmp_path):
+    book = _open_step_position(tmp_path)
+    first = _hold_cycle(book, 1.01, 1.08)
+    assert not any("fill" in e for e in first["exits"])
+    second = _hold_cycle(book, 1.01, 1.08)
+    sold = [e for e in second["exits"] if "fill" in e]
+    assert sold and "polls in a row" in " ".join(sold[0]["reasons"])
+
+
+def test_a_recovery_between_the_polls_resets_the_count(tmp_path):
+    book = _open_step_position(tmp_path)
+    assert not any("fill" in e for e in _hold_cycle(book, 1.01, 1.08)["exits"])   # breach 1
+    assert not any("fill" in e for e in _hold_cycle(book, 1.04, 1.08)["exits"])   # recovered
+    assert not any("fill" in e for e in _hold_cycle(book, 1.01, 1.08)["exits"])   # breach 1 again
+    assert any("fill" in e for e in _hold_cycle(book, 1.01, 1.08)["exits"])       # breach 2: sold
+
+
+def test_a_deep_gap_through_the_cycle_sells_on_the_first_poll(tmp_path):
+    book = _open_step_position(tmp_path)
+    assert any("fill" in e for e in _hold_cycle(book, 0.92, 1.08)["exits"])

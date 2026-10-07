@@ -355,6 +355,12 @@ class ShadowRecoveryPolicy:
     # runner keeps climbing the ladder.
     step_ratchet_pct: float = 0.0
     step_giveback_pct: float = 0.0
+    # Wobble guard (step ladder only): with step_confirm_readings above 1 a price
+    # under the floor must stay there for that many polls in a row before the exit
+    # (the caller counts them, assess_exit reports step_breach); a price more than
+    # step_deep_gap_pct below the floor exits at once, so a real dump never waits.
+    step_confirm_readings: int = 1
+    step_deep_gap_pct: float = 7.0
     stagnation_window_seconds: float = 300.0
     stagnation_min_gain_pct: float = 3.0
     require_medium_risk: bool = True
@@ -668,6 +674,19 @@ def assess_exit(
         and momentum_known
         and momentum <= 0
     )
+    step_level = 0
+    step_floor = 0.0
+    step_under = False
+    step_exit = False
+    if (policy.step_ratchet_pct > 0 and not principal_recovered and peak > entry
+            and peak / entry >= 1 + policy.step_ratchet_pct / 100):
+        step_level = math.floor(
+            math.log(peak / entry) / math.log(1 + policy.step_ratchet_pct / 100) + 1e-12)
+        step_floor = (entry * (1 + policy.step_ratchet_pct / 100) ** step_level
+                      * (1 - policy.step_giveback_pct / 100))
+        step_under = price <= step_floor
+        step_deep = price <= step_floor * (1 - policy.step_deep_gap_pct / 100)
+        step_exit = step_under and (policy.step_confirm_readings <= 1 or step_deep)
     reasons = [f"return {gain:+.2f}%", f"post-entry peak drawdown {drawdown:.2f}%", f"momentum {momentum:+.2f}%"]
     if liquidity_failure and sells > buys:
         state = "EMERGENCY_EXIT"
@@ -678,23 +697,13 @@ def assess_exit(
             f"hard stop: {gain:+.2f}% breaches the -{policy.stop_loss_pct:.0f}% "
             "loss limit; no flow confirmation required"
         )
-    elif (
-        policy.step_ratchet_pct > 0
-        and not principal_recovered
-        and peak > entry
-        and (peak / entry) >= 1 + policy.step_ratchet_pct / 100
-        and price <= entry * (1 + policy.step_ratchet_pct / 100) ** math.floor(
-            math.log(peak / entry) / math.log(1 + policy.step_ratchet_pct / 100) + 1e-12
-        ) * (1 - policy.step_giveback_pct / 100)
-    ):
-        level = math.floor(
-            math.log(peak / entry) / math.log(1 + policy.step_ratchet_pct / 100) + 1e-12)
-        base = entry * (1 + policy.step_ratchet_pct / 100) ** level
+    elif step_exit:
+        base = entry * (1 + policy.step_ratchet_pct / 100) ** step_level
         state = "EXIT"
         reasons.append(
-            f"step ladder: peak {peak_gain:+.2f}% earned level {level} "
+            f"step ladder: peak {peak_gain:+.2f}% earned level {step_level} "
             f"({(base / entry - 1) * 100:+.1f}%); now {gain:+.2f}% is under its "
-            f"{policy.step_giveback_pct:g}% floor ({(base * (1 - policy.step_giveback_pct / 100) / entry - 1) * 100:+.1f}%)"
+            f"{policy.step_giveback_pct:g}% floor ({(step_floor / entry - 1) * 100:+.1f}%)"
         )
     elif young_armed and not principal_recovered and (
         drawdown >= policy.young_trail_pct or gain <= policy.young_floor_pct
@@ -788,4 +797,5 @@ def assess_exit(
             reasons.append("configured second profit stage reached")
     return {"state": state, "reasons": reasons, "momentum": quote.get("momentum_label", "UNKNOWN"),
             "liquidity_usd": liquidity, "post_entry_peak": peak, "return_pct": round(gain, 4),
+            "step_breach": bool(step_under and not step_exit),
             "drawdown_from_post_entry_peak_pct": round(drawdown, 4)}
