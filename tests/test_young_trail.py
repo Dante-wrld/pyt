@@ -265,3 +265,96 @@ def test_a_recovery_between_the_polls_resets_the_count(tmp_path):
 def test_a_deep_gap_through_the_cycle_sells_on_the_first_poll(tmp_path):
     book = _open_step_position(tmp_path)
     assert any("fill" in e for e in _hold_cycle(book, 0.92, 1.08)["exits"])
+
+
+# --- young-guard-v1: the entry stop's distance behind the peak, guarded ---------------
+
+from solana_launch_guard.young_trail_shadow import (  # noqa: E402
+    GUARD_AGENT_ID,
+    YoungGuardCapitalBook,
+    young_guard_policy,
+)
+
+
+def _guard(price, *, peak, age=60, **quote):
+    return _exit(price, age, peak=peak, policy=young_guard_policy(), **quote)
+
+
+def test_guard_policy_defaults_and_validation(monkeypatch):
+    policy = young_guard_policy()
+    assert policy.peak_trail_pts == 10.0 and policy.step_confirm_readings == 2
+    assert policy.early_take_pct == 0 and policy.max_hold_seconds == 900.0
+    assert policy.stop_loss_pct == 10.0 and policy.step_ratchet_pct == 0
+    assert young_big_policy().peak_trail_pts == 0 and young_step_policy().peak_trail_pts == 0
+    monkeypatch.setenv("YOUNG_GUARD_TRAIL_PCT", "0")
+    with pytest.raises(ValueError):
+        young_guard_policy()
+
+
+def test_before_any_rise_the_floor_is_the_entry_stop_and_the_guard_applies_to_it():
+    review = _guard(0.89, peak=1.0)                       # floor 0.90: a first reading under it
+    assert review["state"] != "EXIT" and review["step_breach"] is True
+    assert "hard stop" not in " ".join(review["reasons"])
+    assert _guard(0.95, peak=1.0)["step_breach"] is False
+    review = _guard(0.83, peak=1.0)                       # more than 7% under the floor: at once
+    assert review["state"] == "EXIT" and "peak trail" in " ".join(review["reasons"])
+
+
+def test_the_floor_follows_the_peak_by_the_entry_stop_distance():
+    # peak +30%: floor = 1.30 - 0.10 = 1.20
+    assert _guard(1.21, peak=1.30)["step_breach"] is False
+    assert _guard(1.19, peak=1.30)["step_breach"] is True
+    assert _guard(1.11, peak=1.30)["state"] == "EXIT"      # 1.20 * 0.93 = 1.116: a deep gap
+    # a small rise leaves the floor at the entry stop (1.04 - 0.10 = 0.94 > 0.90)
+    assert _guard(0.93, peak=1.04)["step_breach"] is True
+    assert _guard(0.95, peak=1.04)["step_breach"] is False
+
+
+def test_guard_has_no_take_profit_and_the_hold_limit_still_ends_a_stall():
+    assert _guard(1.5, peak=1.5)["state"] != "EXIT"
+    assert "max hold" in " ".join(_guard(1.0, peak=1.0, age=1000)["reasons"])
+
+
+def test_guard_liquidity_collapse_still_exits_at_once():
+    assert _guard(1.0, peak=1.0, liquidity_usd=100, sells_m5=40, buys_m5=5)["state"] == "EMERGENCY_EXIT"
+
+
+def _guard_cycle(book, price):
+    async def fetch(mints):
+        return {}
+    snapshot = json.loads(json.dumps({"generated_at": time.time(), "candidates": [
+        momentum(pair_created_at_ms=int((time.time() - 600) * 1000), price=price,
+                 peak_price=1.0, quoted_at=time.time())]}))
+    return asyncio.run(wide_fresh_cycle(
+        book, snapshot, policy=young_guard_policy(), decisions=("MOMENTUM BUY",),
+        fetch_quotes=fetch, agent_id=GUARD_AGENT_ID, order_usd=10.0, max_token_age_minutes=30))
+
+
+def _open_guard_position(tmp_path):
+    book = YoungGuardCapitalBook(tmp_path / "guard_cycle.json")
+    book.initialize(40)
+    book.reserve_shadow_buy(agent_id=GUARD_AGENT_ID, mint="M" * 44, symbol="MMM",
+                            amount_usd=10.0, entry_price=1.0, price_currency="USD",
+                            max_order_usd=10.0)
+    wide_shadow._STEP_BREACHES.clear()
+    return book
+
+
+def test_the_initial_stop_needs_two_polls_through_the_cycle(tmp_path):
+    book = _open_guard_position(tmp_path)
+    assert not any("fill" in e for e in _guard_cycle(book, 0.89)["exits"])
+    second = [e for e in _guard_cycle(book, 0.89)["exits"] if "fill" in e]
+    assert second and "polls in a row" in " ".join(second[0]["reasons"])
+
+
+def test_a_wick_under_the_initial_stop_that_recovers_is_not_sold(tmp_path):
+    book = _open_guard_position(tmp_path)
+    assert not any("fill" in e for e in _guard_cycle(book, 0.89)["exits"])        # wick
+    assert not any("fill" in e for e in _guard_cycle(book, 0.97)["exits"])        # recovered
+    assert not any("fill" in e for e in _guard_cycle(book, 0.89)["exits"])        # wick again: count 1
+    assert book.load()["agents"][GUARD_AGENT_ID]["positions"]
+
+
+def test_a_real_dump_under_the_initial_stop_sells_on_the_first_poll(tmp_path):
+    book = _open_guard_position(tmp_path)
+    assert any("fill" in e for e in _guard_cycle(book, 0.80)["exits"])

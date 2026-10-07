@@ -361,6 +361,13 @@ class ShadowRecoveryPolicy:
     # step_deep_gap_pct below the floor exits at once, so a real dump never waits.
     step_confirm_readings: int = 1
     step_deep_gap_pct: float = 7.0
+    # Peak trail (young-guard-v1 only; off while peak_trail_pts is 0; set via
+    # dataclasses.replace). The exit floor is the higher of the entry stop
+    # (entry less stop_loss_pct) and the peak less peak_trail_pts points of the entry
+    # price, so the entry stop's distance follows the peak. The same wobble guard
+    # (step_confirm_readings, step_deep_gap_pct) applies to the whole floor, the
+    # initial stop included, and it replaces the instant hard stop.
+    peak_trail_pts: float = 0.0
     stagnation_window_seconds: float = 300.0
     stagnation_min_gain_pct: float = 3.0
     require_medium_risk: bool = True
@@ -646,7 +653,8 @@ def assess_exit(
     )
     trailing_break = peak_gain >= policy.trailing_activation_pct and drawdown >= effective_trailing_stop_pct
     # Price-only, no corroboration required: see ShadowRecoveryPolicy.stop_loss_pct.
-    hard_stop = not principal_recovered and gain <= -policy.stop_loss_pct
+    hard_stop = (not principal_recovered and gain <= -policy.stop_loss_pct
+                 and policy.peak_trail_pts <= 0)
     # See ShadowRecoveryPolicy.lock_after_gain_pct; peak is the persisted
     # post-entry high, so the lock survives the poll that triggered it.
     locked = (
@@ -687,6 +695,15 @@ def assess_exit(
         step_under = price <= step_floor
         step_deep = price <= step_floor * (1 - policy.step_deep_gap_pct / 100)
         step_exit = step_under and (policy.step_confirm_readings <= 1 or step_deep)
+    trail_floor = 0.0
+    trail_under = False
+    trail_exit = False
+    if policy.peak_trail_pts > 0 and not principal_recovered:
+        trail_floor = max(entry * (1 - policy.stop_loss_pct / 100),
+                          peak - entry * policy.peak_trail_pts / 100)
+        trail_under = price <= trail_floor
+        trail_deep = price <= trail_floor * (1 - policy.step_deep_gap_pct / 100)
+        trail_exit = trail_under and (policy.step_confirm_readings <= 1 or trail_deep)
     reasons = [f"return {gain:+.2f}%", f"post-entry peak drawdown {drawdown:.2f}%", f"momentum {momentum:+.2f}%"]
     if liquidity_failure and sells > buys:
         state = "EMERGENCY_EXIT"
@@ -704,6 +721,13 @@ def assess_exit(
             f"step ladder: peak {peak_gain:+.2f}% earned level {step_level} "
             f"({(base / entry - 1) * 100:+.1f}%); now {gain:+.2f}% is under its "
             f"{policy.step_giveback_pct:g}% floor ({(step_floor / entry - 1) * 100:+.1f}%)"
+        )
+    elif trail_exit:
+        state = "EXIT"
+        reasons.append(
+            f"peak trail: peak {peak_gain:+.2f}%, now {gain:+.2f}% is under the "
+            f"{(trail_floor / entry - 1) * 100:+.1f}% floor "
+            f"(the entry stop's {policy.peak_trail_pts:g} points behind the peak)"
         )
     elif young_armed and not principal_recovered and (
         drawdown >= policy.young_trail_pct or gain <= policy.young_floor_pct
@@ -797,5 +821,5 @@ def assess_exit(
             reasons.append("configured second profit stage reached")
     return {"state": state, "reasons": reasons, "momentum": quote.get("momentum_label", "UNKNOWN"),
             "liquidity_usd": liquidity, "post_entry_peak": peak, "return_pct": round(gain, 4),
-            "step_breach": bool(step_under and not step_exit),
+            "step_breach": bool((step_under and not step_exit) or (trail_under and not trail_exit)),
             "drawdown_from_post_entry_peak_pct": round(drawdown, 4)}

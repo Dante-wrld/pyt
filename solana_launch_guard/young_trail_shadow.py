@@ -70,9 +70,11 @@ LOGGER = logging.getLogger("solana_launch_guard.young_trail")
 TRAIL_AGENT_ID = "young-trail-v1"
 DIP_AGENT_ID = "young-dip-v1"
 STEP_AGENT_ID = "young-step-v1"
+GUARD_AGENT_ID = "young-guard-v1"
 DEFAULT_TRAIL_BOOK = "launch_guard_young_trail_capital.json"
 DEFAULT_DIP_BOOK = "launch_guard_young_dip_capital.json"
 DEFAULT_STEP_BOOK = "launch_guard_young_step_capital.json"
+DEFAULT_GUARD_BOOK = "launch_guard_young_guard_capital.json"
 FAST_PRICES_DB = os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
 
 
@@ -122,6 +124,35 @@ def young_step_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecover
         step_confirm_readings=confirm, step_deep_gap_pct=deep)
 
 
+class YoungGuardCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GUARD_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
+def young_guard_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
+    """young-big's entries with no take-profit and one floor: the entry stop's distance
+    (YOUNG_GUARD_TRAIL_PCT points, default 10) behind the peak, never under the entry
+    stop. A price under the floor must stay there YOUNG_GUARD_CONFIRM_READINGS polls
+    (default 2, about 10 s) before it sells, and that includes the initial stop; a price
+    more than YOUNG_STEP_DEEP_GAP_PCT (default 7) under the floor sells at once. Replay
+    (2026-10-06, 187 recorded entries): +$5.4 against -$58.1 without the guard on the
+    initial stop and -$61.8 for young-step; on 56 young-big entries +$40.0. One replay with
+    a wide range, so this is a paper test."""
+    trail = _env_float("YOUNG_GUARD_TRAIL_PCT", 10.0)
+    confirm = int(_env_float("YOUNG_GUARD_CONFIRM_READINGS", 2.0))
+    hold = _env_float("YOUNG_GUARD_MAX_HOLD_SECONDS", 900.0)
+    deep = _env_float("YOUNG_STEP_DEEP_GAP_PCT", 7.0)
+    if trail <= 0 or confirm < 1 or hold <= 0 or deep < 0:
+        raise ValueError(
+            "YOUNG_GUARD_TRAIL_PCT and YOUNG_GUARD_MAX_HOLD_SECONDS must be positive, "
+            "YOUNG_GUARD_CONFIRM_READINGS at least 1 and YOUNG_STEP_DEEP_GAP_PCT not negative")
+    return dataclasses.replace(
+        young_big_policy(base), early_take_pct=0.0, max_hold_seconds=hold,
+        stagnation_window_seconds=max(hold * 2, 1800.0),
+        peak_trail_pts=trail, step_confirm_readings=confirm, step_deep_gap_pct=deep)
+
+
 def young_trail_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
     """young-big's policy (take, stop, hold) plus the ratchet."""
     arm = _env_float("YOUNG_TRAIL_ARM_PCT", 5.0)
@@ -148,7 +179,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         prog="launch-guard-young-trail",
         description="young-trail-v1 / young-dip-v1: paper-only young-big variants "
         "(never trades real money)")
-    parser.add_argument("--variant", choices=("trail", "dip", "step"), required=True)
+    parser.add_argument("--variant", choices=("trail", "dip", "step", "guard"), required=True)
     parser.add_argument("--book", default=None)
     parser.add_argument(
         "--interval", type=float,
@@ -162,20 +193,24 @@ def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     dip = args.variant == "dip"
     step = args.variant == "step"
-    agent_id = (DIP_AGENT_ID if dip else STEP_AGENT_ID if step else TRAIL_AGENT_ID)
+    guard = args.variant == "guard"
+    agent_id = (DIP_AGENT_ID if dip else STEP_AGENT_ID if step
+                else GUARD_AGENT_ID if guard else TRAIL_AGENT_ID)
     book_path = args.book or (
         os.getenv("YOUNG_DIP_BOOK_PATH", DEFAULT_DIP_BOOK) if dip
         else os.getenv("YOUNG_STEP_BOOK_PATH", DEFAULT_STEP_BOOK) if step
+        else os.getenv("YOUNG_GUARD_BOOK_PATH", DEFAULT_GUARD_BOOK) if guard
         else os.getenv("YOUNG_TRAIL_BOOK_PATH", DEFAULT_TRAIL_BOOK))
     book = (YoungDipCapitalBook if dip else YoungStepCapitalBook if step
-            else YoungTrailCapitalBook)(book_path)
+            else YoungGuardCapitalBook if guard else YoungTrailCapitalBook)(book_path)
     book.initialize(40)  # four $10 positions, as young-big-v1
     if args.status:
         payload = book.load() or {}
         open_positions = payload.get("agents", {}).get(agent_id, {}).get("positions", {})
         print(json.dumps({**book.performance(agent_id), "open": open_positions}, indent=2))
         return
-    policy = young_step_policy() if step else young_trail_policy()
+    policy = (young_step_policy() if step else young_guard_policy() if guard
+              else young_trail_policy())
     max_age = young_big_max_token_age_minutes()
     order_usd = paper_order_usd()
     jupiter = JupiterQuotes()
@@ -187,6 +222,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     snapshot_path = os.getenv(
         "RECOMMENDATION_SNAPSHOT_PATH", "launch_guard_recommendations.json")
     exit_text = (
+        f"peak trail {policy.peak_trail_pts:g} points behind the peak with a "
+        f"{policy.step_confirm_readings}-poll guard on the whole floor (no take)" if guard else
         f"step ladder every +{policy.step_ratchet_pct:g}% with a {policy.step_giveback_pct:g}% "
         f"floor (no take)" if step else
         f"take +{policy.early_take_pct:g}%, ratchet {policy.ratchet_trail_pct:g} points behind "
