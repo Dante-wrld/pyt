@@ -6,7 +6,9 @@ often runs on (rugs) or whipsaws, but sometimes the token turns and runs far pas
 we sold (FAopSovS went +309% after a -11.7% stop, J9qzFhTL +168% after a -11.8% one). So
 this waits for the pullback to end and re-buys once the price has bounced off its low:
 
-  - the stop-out must be a loss of at least YOUNG_REBUY_MIN_LOSS_PCT (default 9);
+  - the stop-out must be a loss of at least YOUNG_REBUY_MIN_LOSS_PCT (default 9) and no more than
+    YOUNG_REBUY_MAX_LOSS_PCT (default 40: a sale at -96% after a liquidity collapse is a wreck, not a
+    pullback, and is never re-bought);
   - watch for YOUNG_REBUY_WINDOW_MINUTES (default 60) after the exit;
   - the price must have fallen at least YOUNG_REBUY_MIN_PULLBACK_PCT (default 5) under the
     exit price, and never more than YOUNG_REBUY_MAX_PULLBACK_PCT (default 60: past that it
@@ -47,6 +49,7 @@ class RebuyConfig:
     max_pullback_pct: float = 60.0
     bounce_pct: float = 10.0
     min_loss_pct: float = 9.0
+    max_loss_pct: float = 40.0
 
     @classmethod
     def from_env(cls) -> RebuyConfig:
@@ -56,9 +59,11 @@ class RebuyConfig:
             max_pullback_pct=_env_float("YOUNG_REBUY_MAX_PULLBACK_PCT", 60.0),
             bounce_pct=_env_float("YOUNG_REBUY_BOUNCE_PCT", 10.0),
             min_loss_pct=_env_float("YOUNG_REBUY_MIN_LOSS_PCT", 9.0),
+            max_loss_pct=_env_float("YOUNG_REBUY_MAX_LOSS_PCT", 40.0),
         )
         if (config.window_minutes <= 0 or config.bounce_pct <= 0
                 or config.min_pullback_pct < 0 or config.min_loss_pct < 0
+                or config.max_loss_pct <= config.min_loss_pct or config.max_loss_pct > 100
                 or config.max_pullback_pct <= config.min_pullback_pct
                 or config.max_pullback_pct >= 100):
             raise ValueError(
@@ -111,6 +116,10 @@ class RebuyWatcher:
         if was_rebuy or mint in self.watches or exit_price <= 0:
             return False
         if return_pct > -self.config.min_loss_pct:
+            return False
+        if return_pct < -self.config.max_loss_pct:
+            # The sale itself was the collapse (a rug or liquidity pull gaps -90% in seconds): the
+            # exit price is already the wreck, so the pullback measure below would never call it a rug.
             return False
         self.watches[mint] = {"symbol": symbol, "exit_price": exit_price,
                               "exit_at": exit_at, "low": None}

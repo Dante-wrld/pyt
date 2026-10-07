@@ -32,11 +32,15 @@ def _stop(w, **changes):
 def test_defaults_come_from_the_environment_and_are_validated(monkeypatch):
     config = RebuyConfig.from_env()
     assert (config.window_minutes, config.min_pullback_pct, config.max_pullback_pct,
-            config.bounce_pct, config.min_loss_pct) == (60.0, 5.0, 60.0, 10.0, 9.0)
+            config.bounce_pct, config.min_loss_pct, config.max_loss_pct) == (60.0, 5.0, 60.0, 10.0, 9.0, 40.0)
     monkeypatch.setenv("YOUNG_REBUY_BOUNCE_PCT", "0")
     with pytest.raises(ValueError):
         RebuyConfig.from_env()
     monkeypatch.setenv("YOUNG_REBUY_BOUNCE_PCT", "10")
+    monkeypatch.setenv("YOUNG_REBUY_MAX_LOSS_PCT", "5")
+    with pytest.raises(ValueError):
+        RebuyConfig.from_env()
+    monkeypatch.setenv("YOUNG_REBUY_MAX_LOSS_PCT", "40")
     monkeypatch.setenv("YOUNG_REBUY_MAX_PULLBACK_PCT", "3")
     with pytest.raises(ValueError):
         RebuyConfig.from_env()
@@ -47,6 +51,8 @@ def test_only_a_real_loss_that_is_not_a_rebuy_starts_a_watch():
     assert _stop(w, return_pct=-4.0) is False                 # small loss: not a stop-out
     assert _stop(w, was_rebuy=True) is False                  # no chains of re-buys
     assert _stop(w, exit_price=0) is False
+    assert _stop(w, return_pct=-96.0) is False                # a rug sold at -96%: nothing to re-buy
+    assert _stop(w, return_pct=-41.0) is False
     assert _stop(w) is True and w.active
     assert _stop(w) is False                                  # already watching it
 
