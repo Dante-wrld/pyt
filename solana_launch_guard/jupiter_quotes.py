@@ -16,7 +16,9 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from .fast_prices import BatchFetcher, parse_rows
+import os
+
+from .fast_prices import BatchFetcher, fresh_prices, parse_rows
 
 LOGGER = logging.getLogger("solana_launch_guard.jupiter_quotes")
 
@@ -55,9 +57,15 @@ class JupiterQuotes:
         self.board_rows: dict[str, dict[str, Any]] = {}
 
     def _prices(self, mints: Sequence[str]) -> dict[str, float]:
-        payload = self._fetcher.fetch(list(mints))
-        rows = parse_rows(payload, mints, at=time.time(), latency_ms=0.0)
-        return {mint: float(row[3]) for mint, row in rows.items()}
+        # The recorder polls Jupiter for every held mint anyway: use its price when it is a few
+        # seconds old, and only ask Jupiter for what it does not have (fewer calls, fewer 429s).
+        shared = fresh_prices(_fast_db(), mints)
+        missing = [m for m in mints if m not in shared]
+        if not missing:
+            return shared
+        payload = self._fetcher.fetch(list(missing))
+        rows = parse_rows(payload, missing, at=time.time(), latency_ms=0.0)
+        return {**shared, **{mint: float(row[3]) for mint, row in rows.items()}}
 
     async def quotes(self, mints: Sequence[str]) -> dict[str, dict[str, Any]]:
         try:
@@ -86,6 +94,10 @@ class JupiterQuotes:
 _SYNC_FETCHER: BatchFetcher | None = None
 
 
+def _fast_db() -> str:
+    return os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
+
+
 def jupiter_prices(mints: Sequence[str]) -> dict[str, float]:
     """Fresh USD prices from Jupiter (~5 s updates) for the shadow loop, which is
     synchronous. Never raises: a failed request is an empty answer and callers
@@ -94,12 +106,16 @@ def jupiter_prices(mints: Sequence[str]) -> dict[str, float]:
     wanted = [m for m in dict.fromkeys(mints) if m]
     if not wanted:
         return {}
+    shared = fresh_prices(_fast_db(), wanted)
+    missing = [m for m in wanted if m not in shared]
+    if not missing:
+        return shared
     try:
         if _SYNC_FETCHER is None:
             _SYNC_FETCHER = BatchFetcher(timeout_seconds=6.0)
-        payload = _SYNC_FETCHER.fetch(wanted)
-        rows = parse_rows(payload, wanted, at=time.time(), latency_ms=0.0)
+        payload = _SYNC_FETCHER.fetch(missing)
+        rows = parse_rows(payload, missing, at=time.time(), latency_ms=0.0)
     except Exception as exc:  # noqa: BLE001 - fall back to the board quote
         LOGGER.warning("Jupiter prices failed for the shadow loop: %s", exc)
-        return {}
-    return {mint: float(row[3]) for mint, row in rows.items()}
+        return shared
+    return {**shared, **{mint: float(row[3]) for mint, row in rows.items()}}

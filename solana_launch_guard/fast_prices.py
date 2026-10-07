@@ -49,7 +49,7 @@ LOGGER = logging.getLogger("solana_launch_guard.fast_prices")
 DEFAULT_DB_PATH = "launch_guard_fast_prices.db"
 JUPITER_PRICE_URL = "https://lite-api.jup.ag/price/v3?ids="
 BATCH_SIZE = 50
-MAX_BACKOFF_SECONDS = 60.0
+MAX_BACKOFF_SECONDS = 20.0   # was 60: a minute of silence is too long while positions are open
 
 
 def _env_float(name: str, default: float) -> float:
@@ -90,6 +90,36 @@ def recently_traded_mints(
                 if isinstance(mint, str) and now - closed <= hours * 3600:
                     latest[mint] = max(latest.get(mint, 0.0), closed)
     return sorted(latest, key=lambda m: -latest[m])
+
+
+def fresh_prices(
+    path: str | Path, mints: Iterable[str], *, now: float | None = None,
+    max_age_seconds: float | None = None,
+) -> dict[str, float]:
+    """USD prices the recorder fetched from Jupiter within the last `max_age_seconds`
+    (SHARED_PRICE_MAX_AGE_SECONDS, default 8; 0 turns it off) - for the books to use before
+    asking Jupiter themselves. Never raises: a missing file or table is an empty answer."""
+    limit = _env_float("SHARED_PRICE_MAX_AGE_SECONDS", 8.0) if max_age_seconds is None else max_age_seconds
+    wanted = [m for m in dict.fromkeys(mints) if m]
+    if limit <= 0 or not wanted:
+        return {}
+    at = time.time() if now is None else now
+    try:
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            out: dict[str, float] = {}
+            for i in range(0, len(wanted), 400):
+                chunk = wanted[i:i + 400]
+                marks = ",".join("?" * len(chunk))
+                for mint, seen, price in connection.execute(
+                        f"SELECT mint, at, price FROM jup_latest WHERE mint IN ({marks})", chunk):
+                    if 0 <= at - float(seen) <= limit and float(price) > 0:
+                        out[str(mint)] = float(price)
+        finally:
+            connection.close()
+        return out
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
 
 
 def recent_graduated_mints(path: str | Path, now: float, minutes: float) -> list[str]:
@@ -222,6 +252,13 @@ class FastPriceStore:
             "block_id INTEGER)")
         self.db.execute(
             "CREATE INDEX IF NOT EXISTS idx_jup_prices_mint ON jup_prices(mint, at)")
+        # The latest price Jupiter returned for each mint on ANY poll (jup_prices only gets a row when
+        # the price changes or the heartbeat is due). The paper books read this instead of each polling
+        # Jupiter themselves: ten processes polling the same free API every 5 s hit its rate limit
+        # (429) and went blind for about two minutes while 46VUgtAK was rugged (2026-10-07).
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS jup_latest (mint TEXT PRIMARY KEY, at REAL NOT NULL, "
+            "price REAL NOT NULL)")
         self.db.commit()
         self._last: dict[str, tuple[float, float]] = {}
 
@@ -231,6 +268,12 @@ class FastPriceStore:
         return last is None or price != last[1] or at - last[0] >= heartbeat_seconds
 
     def add(self, rows: Iterable[Sequence[Any]], heartbeat_seconds: float) -> int:
+        rows = list(rows)
+        if rows:
+            self.db.executemany(
+                "INSERT OR REPLACE INTO jup_latest VALUES (?,?,?)",
+                [(str(r[2]), float(r[0]), float(r[3])) for r in rows])
+            self.db.commit()
         fresh = [r for r in rows if self.due(r, heartbeat_seconds)]
         if fresh:
             self.db.executemany("INSERT INTO jup_prices VALUES (?,?,?,?,?)", fresh)

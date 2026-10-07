@@ -96,9 +96,9 @@ def test_a_429_propagates_so_the_loop_can_back_off(tmp_path):
 def test_next_interval_doubles_to_a_cap_and_resets():
     assert next_interval(5, 5, rate_limited=True) == 10
     assert next_interval(10, 5, rate_limited=True) == 20
-    assert next_interval(40, 5, rate_limited=True) == 60
-    assert next_interval(60, 5, rate_limited=True) == 60
-    assert next_interval(60, 5, rate_limited=False) == 5
+    assert next_interval(20, 5, rate_limited=True) == 20      # capped at 20 s (it was 60)
+    assert next_interval(40, 5, rate_limited=True) == 20
+    assert next_interval(20, 5, rate_limited=False) == 5
 
 
 def test_recently_traded_mints(tmp_path):

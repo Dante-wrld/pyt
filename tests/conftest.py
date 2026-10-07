@@ -83,3 +83,10 @@ def _isolate_context_logs(tmp_path, monkeypatch):
     monkeypatch.setenv("LEADER_ENTRY_LOG_PATH", str(tmp_path / "leader_entries.jsonl"))
     monkeypatch.setenv("EXIT_CONTEXT_PATH", str(tmp_path / "exit_context.jsonl"))
     monkeypatch.setenv("ENTRY_CONTEXT_PATH", str(tmp_path / "entry_context.jsonl"))
+
+
+@pytest.fixture(autouse=True)
+def _isolate_shared_prices(tmp_path, monkeypatch):
+    """The books read the recorder's latest prices from launch_guard_fast_prices.db before asking
+    Jupiter; tests must never pick up the live file (and the 8-second window is set per test)."""
+    monkeypatch.setenv("FAST_PRICES_DB", str(tmp_path / "no_fast_prices.db"))
