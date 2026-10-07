@@ -9,6 +9,7 @@ from solana_launch_guard.fast_prices import (
     next_interval,
     parse_rows,
     recent_graduated_mints,
+    recent_leader_mints,
     recently_traded_mints,
     run_cycle,
     select_mints,
@@ -140,3 +141,17 @@ def test_recent_graduated_mints_ignores_malformed_rows(tmp_path):
                               json.dumps({"at": "x", "mint": "Y"}),
                               json.dumps({"at": NOW - 20, "mint": "OK"})]) + "\n")
     assert recent_graduated_mints(log, NOW, 30) == ["OK"]
+
+
+def test_recent_leader_mints_reads_the_leader_log(tmp_path):
+    import json
+    from datetime import datetime
+    log = tmp_path / "leaders.jsonl"
+    def row(minutes_ago, mint):
+        return json.dumps({"at": datetime.fromtimestamp(NOW - minutes_ago * 60).astimezone().isoformat(),
+                           "mint": mint})
+    log.write_text("\n".join([row(300, "OLD"), row(40, "MID"), row(5, "NEW"), row(1, "NEW"), "junk"]) + "\n")
+    assert recent_leader_mints(log, NOW, 60) == ["NEW", "MID"]
+    assert recent_leader_mints(log, NOW, 10) == ["NEW"]
+    assert recent_leader_mints(log, NOW, 0) == []
+    assert recent_leader_mints(tmp_path / "none.jsonl", NOW, 60) == []
