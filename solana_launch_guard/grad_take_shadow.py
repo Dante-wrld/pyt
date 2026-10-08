@@ -73,6 +73,7 @@ DEFAULT_GRADUATIONS_PATH = "launch_guard_graduations.jsonl"
 EVENTS_DB = os.getenv("LAUNCH_GUARD_DB", "launch_guard.db")
 FAST_PRICES_DB = os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
 BURST_WINDOW_SECONDS = 120.0
+JUPITER_TOKEN_URL = "https://lite-api.jup.ag/tokens/v2/search?query="
 
 
 GRAD_SOLO_AGENT_ID = "grad-solo-v1"
@@ -382,10 +383,68 @@ def price_updates(fast_db: str | Path, mint: str, since: float, until: float) ->
         return None
 
 
+def _ratio(part: Any, whole: Any) -> float | None:
+    try:
+        return round(float(part) / float(whole), 3) if whole and float(whole) > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def token_snapshot(mint: str, *, fetch: Callable[[str], Any] | None = None) -> dict[str, Any]:
+    """What Jupiter's token API says about the token at the moment we buy: holder count, the
+    top holders' share of supply (Fomo's "large holdings from insiders" warning), the dev's
+    mint/migration counts, Jupiter's organic score and the last 5 minutes' traders, buys, sells
+    and the organic share of buy volume. The 2026-10-08 rugs (brand clones from one operator,
+    drained to the same floor) could not be told apart afterwards; this records the state
+    before the pull. Empty when the API fails; never raises."""
+    def default_fetch(url: str) -> Any:
+        import ssl
+        import urllib.request
+
+        import certifi
+
+        request = urllib.request.Request(url, headers={"Accept": "application/json",
+                                                       "User-Agent": "launch-guard-grad"})
+        with urllib.request.urlopen(request, timeout=8, context=ssl.create_default_context(
+                cafile=certifi.where())) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        rows = (fetch or default_fetch)(JUPITER_TOKEN_URL + mint)
+        token = next((t for t in rows or [] if isinstance(t, dict) and t.get("id") == mint), None)
+    except Exception as exc:  # noqa: BLE001 - research data only; the buy stands
+        LOGGER.info("grad-take: token snapshot for %s failed: %s", mint[:8], exc)
+        return {}
+    if token is None:
+        return {}
+    audit = token.get("audit") or {}
+    m5 = token.get("stats5m") or {}
+
+    def rounded(value: Any, digits: int = 1) -> Any:
+        try:
+            return None if value is None else round(float(value), digits)
+        except (TypeError, ValueError):
+            return None
+
+    return {
+        "holder_count": token.get("holderCount"),
+        "top_holders_pct": rounded(audit.get("topHoldersPercentage")),
+        "dev_mints": audit.get("devMints"), "dev_migrations": audit.get("devMigrations"),
+        "organic_score": rounded(token.get("organicScore")),
+        "organic_label": token.get("organicScoreLabel"),
+        "traders_5m": m5.get("numTraders"), "buys_5m": m5.get("numBuys"),
+        "sells_5m": m5.get("numSells"), "net_buyers_5m": m5.get("numNetBuyers"),
+        "buy_volume_5m": rounded(m5.get("buyVolume"), 0),
+        "organic_buy_share_5m": _ratio(m5.get("buyOrganicVolume"), m5.get("buyVolume")),
+        "jup_liquidity_usd": rounded(token.get("liquidity"), 0),
+    }
+
+
 def record_graduate_entry(path: str | Path, detail: dict[str, Any], *, graduated_at: float,
                           fit_before: int, fast_db: str | Path = FAST_PRICES_DB,
                           now: float | None = None,
-                          agent_id: str = GRAD_TAKE_AGENT_ID) -> dict[str, Any]:
+                          agent_id: str = GRAD_TAKE_AGENT_ID,
+                          snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
     """Append one line to the entry-context log for a grad-take buy: the profile it matched
     (creator buy and launches, graduation age, pool), how late it was bought, how many other
     fitting graduations came in the 2 minutes before (bursts lost more in the replay), and the
@@ -410,6 +469,7 @@ def record_graduate_entry(path: str | Path, detail: dict[str, Any], *, graduated
         "price_updates_since_graduation": price_updates(fast_db, mint, graduated_at, at),
         "chg_60s_pct": rounded(change_over_last_minute(fast_db, mint, at)),
         "vol_30s_pct": rounded(recent_volatility(fast_db, mint, at)),
+        **(snapshot or {}),
     }
     try:
         with Path(path).open("a", encoding="utf-8") as handle:
@@ -523,7 +583,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                                 detail["entry_price"])
                     record_graduate_entry(context_path(), detail, graduated_at=at,
                                           fit_before=fits.prior(mint, at), now=now,
-                                          agent_id=agent_id)
+                                          agent_id=agent_id, snapshot=token_snapshot(mint))
                 elif not detail.get("quiet"):
                     LOGGER.info("%s skipped %s: %s", tag, mint[:8], detail["reason"])
             fits.prune(now)

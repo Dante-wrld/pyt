@@ -235,3 +235,31 @@ def test_grad_take_ignores_bursts(tmp_path):
 def test_a_profile_miss_stays_quiet_even_in_a_burst(tmp_path):
     outcome, detail = _enter(_book(tmp_path), _Index(creator_sol=0.5), prior_fits=2, max_prior_fits=0)
     assert outcome == "skip" and detail["quiet"] and "SOL" in detail["reason"]
+
+
+def test_the_token_snapshot_reads_holders_and_flow():
+    from solana_launch_guard.grad_take_shadow import token_snapshot
+
+    row = {"id": MINT, "holderCount": 21, "organicScore": 0, "organicScoreLabel": "low",
+           "liquidity": 51000.4,
+           "audit": {"topHoldersPercentage": 58.78, "devMints": 1, "devMigrations": 1},
+           "stats5m": {"numTraders": 45, "numBuys": 341, "numSells": 305, "numNetBuyers": 23,
+                       "buyVolume": 400.0, "buyOrganicVolume": 100.0}}
+    snap = token_snapshot(MINT, fetch=lambda url: [{"id": "other"}, row])
+    assert (snap["holder_count"], snap["top_holders_pct"], snap["dev_mints"]) == (21, 58.8, 1)
+    assert (snap["traders_5m"], snap["buys_5m"], snap["sells_5m"]) == (45, 341, 305)
+    assert snap["organic_buy_share_5m"] == 0.25 and snap["jup_liquidity_usd"] == 51000
+    assert token_snapshot(MINT, fetch=lambda url: [{"id": "other"}]) == {}
+
+    def broken(url):
+        raise OSError("down")
+    assert token_snapshot(MINT, fetch=broken) == {}
+
+
+def test_the_snapshot_lands_in_the_entry_line(tmp_path):
+    from solana_launch_guard.grad_take_shadow import record_graduate_entry
+
+    line = record_graduate_entry(tmp_path / "e.jsonl", {"mint": MINT, "price": 1.0}, graduated_at=GRAD,
+                                 fit_before=0, fast_db=tmp_path / "none.db", now=GRAD + 30,
+                                 snapshot={"holder_count": 21, "top_holders_pct": 58.8})
+    assert line["holder_count"] == 21 and line["top_holders_pct"] == 58.8
