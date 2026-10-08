@@ -25,6 +25,13 @@ Exit: +GRAD_TAKE_TAKE_PCT (5), -GRAD_TAKE_STOP_PCT (5), GRAD_TAKE_MAX_HOLD_SECON
 Every fill pays 1.2% flat plus the price impact estimated from the pool
 (copy-lowliq's model). $10 a trade, 4 open at once. Prices come from the shared 5-second
 recorder first. It never trades real money.
+
+`--variant solo` runs grad-solo-v1: the same rules plus one, skip a graduation when another one
+that fits the profile graduated in the BURST_WINDOW_SECONDS (120) before it
+(GRAD_SOLO_MAX_PRIOR_FITS, default 0). Bursts lost in both the replay (first or isolated entries
++1.72% a trade against -0.70% for the rest, 405 graduations) and grad-take's first 73 logged
+entries (+$11.64 on 42 against -$7.72 on 31, 1 big loss against 3). Its own book and process, next
+to grad-take-v1 as the control.
 """
 from __future__ import annotations
 
@@ -68,10 +75,27 @@ FAST_PRICES_DB = os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
 BURST_WINDOW_SECONDS = 120.0
 
 
+GRAD_SOLO_AGENT_ID = "grad-solo-v1"
+DEFAULT_GRAD_SOLO_BOOK = "launch_guard_grad_solo_capital.json"
+
+
 class GradTakeCapitalBook(CapitalBook):
     AGENTS: tuple[tuple[str, AgentRole], ...] = (
         (GRAD_TAKE_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
     )
+
+
+class GradSoloCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_SOLO_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
+# variant -> (agent id, capital book class, book path env, default book path)
+VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
+    "take": (GRAD_TAKE_AGENT_ID, GradTakeCapitalBook, "GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK),
+    "solo": (GRAD_SOLO_AGENT_ID, GradSoloCapitalBook, "GRAD_SOLO_BOOK_PATH", DEFAULT_GRAD_SOLO_BOOK),
+}
 
 
 def grad_take_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
@@ -237,16 +261,17 @@ def read_graduations(path: str | Path, now: float, max_age_s: float) -> list[tup
 
 
 def close_due_positions(book: CapitalBook, prices: dict[str, float], policy: ShadowRecoveryPolicy,
-                        *, order_usd: float, cost_pct: float, now: float) -> list[dict[str, Any]]:
+                        *, order_usd: float, cost_pct: float, now: float,
+                        agent_id: str = GRAD_TAKE_AGENT_ID) -> list[dict[str, Any]]:
     """Mark every open position and sell those the take, stop or hold limit says to; the sale
     pays the pool's impact again plus the flat cost."""
     sold = []
-    account = (book.load() or {}).get("agents", {}).get(GRAD_TAKE_AGENT_ID, {})
+    account = (book.load() or {}).get("agents", {}).get(agent_id, {})
     for mint, held in list(account.get("positions", {}).items()):
         price = prices.get(mint)
         if not price or price <= 0:
             continue
-        marked = book.mark_shadow_position(GRAD_TAKE_AGENT_ID, mint, price)
+        marked = book.mark_shadow_position(agent_id, mint, price)
         review = assess_exit(marked, {"price": price, "price_currency": "USD"}, policy, now=now)
         review["mint"] = mint
         if review["state"] in {"EXIT", "EMERGENCY_EXIT"}:
@@ -254,7 +279,7 @@ def close_due_positions(book: CapitalBook, prices: dict[str, float], policy: Sha
             review["entry_liquidity_usd"] = liquidity or None   # the exit log's pool at entry
             slippage = impact_pct(order_usd, liquidity) + cost_pct
             review["fill"] = book.close_shadow_position(
-                GRAD_TAKE_AGENT_ID, mint, fraction=1.0, stage="EXIT",
+                agent_id, mint, fraction=1.0, stage="EXIT",
                 slippage_pct=min(slippage, 99.0))
             sold.append(review)
     return sold
@@ -266,15 +291,21 @@ def try_entry(
     skip_log: Callable[[dict[str, Any], float], None] | None, now: float, order_usd: float,
     max_open: int, min_liquidity_usd: float, max_graduation_age_s: float,
     min_creator_sol: float, max_creator_launches: int, final: bool,
+    agent_id: str = GRAD_TAKE_AGENT_ID, prior_fits: int = 0, max_prior_fits: int | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """Decide on one graduation. Returns ("bought" | "skip" | "wait", detail); "wait" means a
-    price or the pool size is not known yet and the next cycle may try again (unless `final`)."""
+    price or the pool size is not known yet and the next cycle may try again (unless `final`).
+    `prior_fits` is how many other fitting graduations came in the 2 minutes before this one;
+    with `max_prior_fits` set (grad-solo-v1: 0), more than that skips it."""
     reason = entry_block_reason(
         index.info(mint), graduated_at, max_graduation_age_s=max_graduation_age_s,
         min_creator_sol=min_creator_sol, max_creator_launches=max_creator_launches)
     if reason is not None:
         return "skip", {"reason": reason, "quiet": True}
-    account = (book.load() or {}).get("agents", {}).get(GRAD_TAKE_AGENT_ID, {})
+    if max_prior_fits is not None and prior_fits > max_prior_fits:
+        return "skip", {"reason": f"burst: {prior_fits} other fitting graduation(s) in the "
+                                  f"previous {BURST_WINDOW_SECONDS:g} s", "quiet": False}
+    account = (book.load() or {}).get("agents", {}).get(agent_id, {})
     positions = account.get("positions", {})
     if mint in positions:
         return "skip", {"reason": "already held", "quiet": True}
@@ -299,7 +330,7 @@ def try_entry(
     info = index.info(mint) or {}
     try:
         position = book.reserve_shadow_buy(
-            agent_id=GRAD_TAKE_AGENT_ID, mint=mint,
+            agent_id=agent_id, mint=mint,
             symbol=str((pool or {}).get("symbol") or mint[:8]), amount_usd=order_usd,
             entry_price=entry_price, price_currency="USD", entry_liquidity_usd=liquidity,
             max_order_usd=order_usd, max_open_positions=max_open,
@@ -353,7 +384,8 @@ def price_updates(fast_db: str | Path, mint: str, since: float, until: float) ->
 
 def record_graduate_entry(path: str | Path, detail: dict[str, Any], *, graduated_at: float,
                           fit_before: int, fast_db: str | Path = FAST_PRICES_DB,
-                          now: float | None = None) -> dict[str, Any]:
+                          now: float | None = None,
+                          agent_id: str = GRAD_TAKE_AGENT_ID) -> dict[str, Any]:
     """Append one line to the entry-context log for a grad-take buy: the profile it matched
     (creator buy and launches, graduation age, pool), how late it was bought, how many other
     fitting graduations came in the 2 minutes before (bursts lost more in the replay), and the
@@ -366,7 +398,7 @@ def record_graduate_entry(path: str | Path, detail: dict[str, Any], *, graduated
 
     line = {
         "at": datetime.fromtimestamp(at).astimezone().isoformat(timespec="seconds"),
-        "agent": GRAD_TAKE_AGENT_ID, "mint": mint, "symbol": detail.get("symbol"),
+        "agent": agent_id, "mint": mint, "symbol": detail.get("symbol"),
         "decision": GRAD_TAKE_DECISION, "price": detail.get("price"),
         "entry_price": detail.get("entry_price"), "venue": "graduated", "graduated": True,
         "pool_usd": rounded(detail.get("liquidity"), 0),
@@ -410,19 +442,25 @@ def main(argv: Sequence[str] | None = None) -> None:
         prog="launch-guard-grad-take",
         description="grad-take-v1: paper-only buy of high-start tokens just after graduation "
         "with a +5%% take and -5%% stop (never trades real money)")
-    parser.add_argument("--book", default=os.getenv("GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK))
+    parser.add_argument("--variant", choices=sorted(VARIANTS), default="take",
+                        help="take: grad-take-v1; solo: grad-solo-v1 (skips bursts)")
+    parser.add_argument("--book", default=None)
     parser.add_argument("--interval", type=float, default=_env_float("GRAD_TAKE_INTERVAL_SECONDS", 5.0))
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--status", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    book = GradTakeCapitalBook(args.book)
+    agent_id, book_class, book_env, default_book = VARIANTS[args.variant]
+    book = book_class(args.book or os.getenv(book_env, default_book))
     book.initialize(40)
     if args.status:
         payload = book.load() or {}
-        print(json.dumps({**book.performance(GRAD_TAKE_AGENT_ID), "open": payload.get("agents", {}).get(
-            GRAD_TAKE_AGENT_ID, {}).get("positions", {})}, indent=2))
+        print(json.dumps({**book.performance(agent_id), "open": payload.get("agents", {}).get(
+            agent_id, {}).get("positions", {})}, indent=2))
         return
+    max_prior_fits = (int(_env_float("GRAD_SOLO_MAX_PRIOR_FITS", 0))
+                      if args.variant == "solo" else None)
+    tag = "GRAD-SOLO" if args.variant == "solo" else "GRAD-TAKE"
     policy = grad_take_policy()
     order_usd = _env_float("GRAD_TAKE_ORDER_USD", 10.0)
     max_open = int(_env_float("GRAD_TAKE_MAX_OPEN_POSITIONS", 4))
@@ -435,13 +473,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     max_launches = int(_env_float("GRAD_TAKE_MAX_CREATOR_LAUNCHES", 1))
     grad_path = os.getenv("GRADUATIONS_PATH", DEFAULT_GRADUATIONS_PATH)
     index = CreateIndex(days=_env_float("GRAD_TAKE_CREATOR_DAYS", 3.0))
-    skip_log = FloorSkipLog(GRAD_TAKE_AGENT_ID)
+    skip_log = FloorSkipLog(agent_id)
     LOGGER.warning(
-        "grad-take-v1 (paper only): buy %gs after graduation tokens graduating within %gs of "
+        "%s (paper only): buy %gs after graduation tokens graduating within %gs of "
         "creation whose creator bought >=%g SOL (and launched <=%d tokens in %g days), pool >= $%g, "
-        "$%g a trade, %d open max, take +%g%% stop -%g%% hold %gs, cost %.1f%% + impact",
-        delay, max_grad_age, min_creator_sol, max_launches, index.days, min_liquidity, order_usd,
-        max_open, policy.early_take_pct, policy.stop_loss_pct, policy.max_hold_seconds, cost_pct)
+        "$%g a trade, %d open max, take +%g%% stop -%g%% hold %gs, cost %.1f%% + impact%s",
+        agent_id, delay, max_grad_age, min_creator_sol, max_launches, index.days, min_liquidity, order_usd,
+        max_open, policy.early_take_pct, policy.stop_loss_pct, policy.max_hold_seconds, cost_pct,
+        "" if max_prior_fits is None else
+        f"; skip when more than {max_prior_fits} other fitting graduation(s) came in the previous "
+        f"{BURST_WINDOW_SECONDS:g} s")
     LOGGER.warning("grad-take: loaded %d creates", index.refresh())
     decided: set[str] = set()
     fits = FitGraduations()
@@ -449,16 +490,16 @@ def main(argv: Sequence[str] | None = None) -> None:
         try:
             now = time.time()
             index.refresh(now)
-            held = list((book.load() or {}).get("agents", {}).get(GRAD_TAKE_AGENT_ID, {})
+            held = list((book.load() or {}).get("agents", {}).get(agent_id, {})
                         .get("positions", {}))
             due = [(at, m) for at, m in read_graduations(grad_path, now, delay + window)
                    if m not in decided and now - at >= delay]
             wanted = held + [m for _, m in due]
             prices = jupiter_prices(wanted) if wanted else {}
             for review in close_due_positions(book, prices, policy, order_usd=order_usd,
-                                              cost_pct=cost_pct, now=now):
-                record_exit(exit_context_path(), GRAD_TAKE_AGENT_ID, review)
-                LOGGER.info("GRAD-TAKE SELL %s %s %s", review["mint"][:8], review["state"],
+                                              cost_pct=cost_pct, now=now, agent_id=agent_id):
+                record_exit(exit_context_path(), agent_id, review)
+                LOGGER.info("%s SELL %s %s %s", tag, review["mint"][:8], review["state"],
                             review["reasons"][-1])
             for at, mint in due:
                 if entry_block_reason(index.info(mint), at, max_graduation_age_s=max_grad_age,
@@ -470,19 +511,21 @@ def main(argv: Sequence[str] | None = None) -> None:
                     book, mint, at, index=index, prices=prices, liquidity_of=_dexscreener_pool,
                     skip_log=skip_log, now=now, order_usd=order_usd, max_open=max_open,
                     min_liquidity_usd=min_liquidity, max_graduation_age_s=max_grad_age,
-                    min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final)
+                    min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final,
+                    agent_id=agent_id, prior_fits=fits.prior(mint, at), max_prior_fits=max_prior_fits)
                 if outcome == "wait":
                     continue
                 decided.add(mint)
                 if outcome == "bought":
-                    LOGGER.info("GRAD-TAKE BUY %s %.0fs after graduation: creator %.1f SOL, pool $%.0f, "
-                                "price %.3g, entry %.3g", mint[:8], detail["seconds_after_graduation"],
+                    LOGGER.info("%s BUY %s %.0fs after graduation: creator %.1f SOL, pool $%.0f, "
+                                "price %.3g, entry %.3g", tag, mint[:8], detail["seconds_after_graduation"],
                                 detail["creator_sol"] or 0, detail["liquidity"], detail["price"],
                                 detail["entry_price"])
                     record_graduate_entry(context_path(), detail, graduated_at=at,
-                                          fit_before=fits.prior(mint, at), now=now)
+                                          fit_before=fits.prior(mint, at), now=now,
+                                          agent_id=agent_id)
                 elif not detail.get("quiet"):
-                    LOGGER.info("GRAD-TAKE skipped %s: %s", mint[:8], detail["reason"])
+                    LOGGER.info("%s skipped %s: %s", tag, mint[:8], detail["reason"])
             fits.prune(now)
             if len(decided) > 5000:
                 decided = {m for _, m in read_graduations(grad_path, now, 600)} & decided

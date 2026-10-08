@@ -48,6 +48,7 @@ BOOKS = [
     ("copy-v1", "launch_guard_agent_capital.json", 5, False),
     ("copy-lowliq-v1", "launch_guard_copy_lowliq_capital.json", 5, False),
     ("grad-take-v1", "launch_guard_grad_take_capital.json", 10, False),
+    ("grad-solo-v1", "launch_guard_grad_solo_capital.json", 10, False),
 ]
 
 

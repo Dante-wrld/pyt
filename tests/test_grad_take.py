@@ -211,3 +211,27 @@ def test_the_exit_carries_the_entry_pool_size(tmp_path):
     sold = close_due_positions(book, {MINT: entry * 1.06}, grad_take_policy(), order_usd=10.0,
                                cost_pct=1.2, now=NOW)
     assert sold and sold[0]["entry_liquidity_usd"] == 52_000.0
+
+
+def test_solo_skips_a_graduation_that_came_in_a_burst(tmp_path):
+    from solana_launch_guard.grad_take_shadow import GRAD_SOLO_AGENT_ID, GradSoloCapitalBook
+
+    book = GradSoloCapitalBook(tmp_path / "solo.json")
+    book.initialize(40)
+    outcome, detail = _enter(book, agent_id=GRAD_SOLO_AGENT_ID, prior_fits=1, max_prior_fits=0)
+    assert outcome == "skip" and detail["reason"].startswith("burst")
+    outcome, _ = _enter(book, agent_id=GRAD_SOLO_AGENT_ID, prior_fits=0, max_prior_fits=0)
+    assert outcome == "bought"
+    assert MINT in book.load()["agents"][GRAD_SOLO_AGENT_ID]["positions"]
+    sold = close_due_positions(book, {MINT: 2.0}, grad_take_policy(), order_usd=10.0, cost_pct=1.2,
+                               now=NOW, agent_id=GRAD_SOLO_AGENT_ID)
+    assert sold and not book.load()["agents"][GRAD_SOLO_AGENT_ID]["positions"]
+
+
+def test_grad_take_ignores_bursts(tmp_path):
+    assert _enter(_book(tmp_path), prior_fits=3)[0] == "bought"        # no limit set: the control
+
+
+def test_a_profile_miss_stays_quiet_even_in_a_burst(tmp_path):
+    outcome, detail = _enter(_book(tmp_path), _Index(creator_sol=0.5), prior_fits=2, max_prior_fits=0)
+    assert outcome == "skip" and detail["quiet"] and "SOL" in detail["reason"]
