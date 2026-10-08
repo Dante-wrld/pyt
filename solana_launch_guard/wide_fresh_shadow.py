@@ -206,6 +206,8 @@ async def wide_fresh_cycle(
     entry_premium_check: Callable[[str, float], float | None] | None = None,
     max_entry_premium_pct: float = 0.0,
     reentry_cooldown_minutes: float = 0.0,
+    min_entry_liquidity_usd: float = 0.0,
+    liquidity_skip: Callable[[dict[str, Any], float], None] | None = None,
 ) -> dict[str, Any]:
     """Same as wide_shadow.wide_cycle, plus the fresh-setup re-entry gate on
     top of the shared re-entry rule. `agent_id` lets another paper book
@@ -296,6 +298,12 @@ async def wide_fresh_cycle(
                 gate, mint, decision, candidate, now=at)
             if blocked_fresh is not None:
                 continue
+            if min_entry_liquidity_usd > 0:
+                pool = float(candidate.get("liquidity_usd") or 0)
+                if pool < min_entry_liquidity_usd:
+                    if liquidity_skip is not None:
+                        liquidity_skip(candidate, min_entry_liquidity_usd)
+                    continue
             if reentry_cooldown_minutes > 0 and reentry_cooldown_reason(
                     last_exit_epoch(completed_trades, mint), at,
                     reentry_cooldown_minutes) is not None:

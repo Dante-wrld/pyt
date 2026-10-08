@@ -83,6 +83,7 @@ def _isolate_context_logs(tmp_path, monkeypatch):
     monkeypatch.setenv("LEADER_ENTRY_LOG_PATH", str(tmp_path / "leader_entries.jsonl"))
     monkeypatch.setenv("EXIT_CONTEXT_PATH", str(tmp_path / "exit_context.jsonl"))
     monkeypatch.setenv("ENTRY_CONTEXT_PATH", str(tmp_path / "entry_context.jsonl"))
+    monkeypatch.setenv("FLOOR_SKIP_LOG_PATH", str(tmp_path / "floor_skips.jsonl"))
 
 
 @pytest.fixture(autouse=True)

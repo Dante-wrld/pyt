@@ -67,6 +67,7 @@ from collections.abc import Sequence
 from .agent_capital import CapitalBook
 from .agents import AgentRole
 from .entry_context import (
+    FloorSkipLog,
     VenueLookup,
     context_path,
     entry_premium,
@@ -234,6 +235,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         max_open,
     )
     venue_lookup = VenueLookup() if lookups_enabled() else None
+    floor_skips = FloorSkipLog(MOMENTUM_TAKE_AGENT_ID)
     jupiter = JupiterQuotes()
     fast_interval = max(args.fast_interval, 3.0)
     while True:
@@ -273,6 +275,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                         "MOMENTUM_TAKE_MAX_ENTRY_PREMIUM_PCT", 1.0),
                     reentry_cooldown_minutes=_env_float(
                         "MOMENTUM_TAKE_REENTRY_COOLDOWN_MINUTES", 5.0),
+                    min_entry_liquidity_usd=_env_float(
+                        "MOMENTUM_TAKE_MIN_ENTRY_LIQUIDITY_USD", 20000.0),
+                    liquidity_skip=floor_skips,
                 )
             )
             for review in result["exits"]:

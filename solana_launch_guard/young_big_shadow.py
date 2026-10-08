@@ -59,6 +59,7 @@ from collections.abc import Sequence
 from .agent_capital import CapitalBook
 from .agents import AgentRole
 from .entry_context import (
+    FloorSkipLog,
     VenueLookup,
     change_over_last_minute,
     context_path,
@@ -160,6 +161,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     order_usd = paper_order_usd()
     jupiter = JupiterQuotes()
     venue_lookup = VenueLookup() if lookups_enabled() else None
+    floor_skips = FloorSkipLog(YOUNG_BIG_AGENT_ID)
     fast_interval = max(args.fast_interval, 3.0)
     decisions = momentum_take_decisions()
     max_open = int(_env_float("YOUNG_BIG_MAX_OPEN_POSITIONS", 4))
@@ -200,6 +202,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                 entry_premium_check=lambda mint, price: entry_premium(
                     FAST_PRICES_DB, mint, price, time.time()),
                 max_entry_premium_pct=_env_float("YOUNG_BIG_MAX_ENTRY_PREMIUM_PCT", 1.0),
+                min_entry_liquidity_usd=_env_float("YOUNG_BIG_MIN_ENTRY_LIQUIDITY_USD", 20000.0),
+                liquidity_skip=floor_skips,
             ))
             for review in result["exits"]:
                 if "fill" in review:

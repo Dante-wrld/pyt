@@ -33,6 +33,7 @@ LOGGER = logging.getLogger("solana_launch_guard.entry_context")
 DEFAULT_CONTEXT_PATH = "launch_guard_entry_context.jsonl"
 DEFAULT_EXIT_CONTEXT_PATH = "launch_guard_exit_context.jsonl"
 DEFAULT_LEADER_ENTRY_PATH = "launch_guard_leader_entries.jsonl"
+DEFAULT_FLOOR_SKIP_PATH = "launch_guard_floor_skips.jsonl"
 DEXSCREENER_BATCH_URL = "https://api.dexscreener.com/tokens/v1/solana/"
 CURVE_VENUES = frozenset({"pumpfun"})
 
@@ -337,6 +338,37 @@ def record_leader_entry(
     except OSError as exc:
         LOGGER.warning("leader entry not written: %s", exc)
     return line
+
+
+class FloorSkipLog:
+    """Writes one line for each entry a pool-size floor blocked (at most one per token per
+    `cooldown_seconds`), so what those skipped trades WOULD have done can be replayed later from
+    the price recorder, which follows every board token for a few hours."""
+
+    def __init__(self, agent_id: str, path: str | Path | None = None, cooldown_seconds: float = 900.0) -> None:
+        import os
+
+        self.agent_id = agent_id
+        self.path = Path(path or os.getenv("FLOOR_SKIP_LOG_PATH", DEFAULT_FLOOR_SKIP_PATH))
+        self.cooldown = cooldown_seconds
+        self._last: dict[str, float] = {}
+
+    def __call__(self, candidate: dict[str, Any], floor: float, *, now: float | None = None) -> None:
+        at = time.time() if now is None else now
+        mint = str(candidate.get("mint"))
+        if at - self._last.get(mint, -1e18) < self.cooldown:
+            return
+        self._last[mint] = at
+        line = {"at": datetime.fromtimestamp(at).astimezone().isoformat(timespec="seconds"), "ts": round(at, 1),
+                "agent": self.agent_id, "mint": mint, "symbol": candidate.get("symbol"),
+                "decision": candidate.get("decision"), "price": candidate.get("price"),
+                "liquidity_usd": candidate.get("liquidity_usd"), "floor_usd": floor,
+                "pair_created_at_ms": candidate.get("pair_created_at_ms")}
+        try:
+            with self.path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(line) + "\n")
+        except OSError as exc:
+            LOGGER.warning("floor skip not written: %s", exc)
 
 
 def exit_context_path() -> str:
