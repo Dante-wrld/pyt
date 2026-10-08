@@ -71,7 +71,8 @@ class CopyFomoMonitorMixin(LaunchGuardState):
             if not price_usd and spent > 0 and trade.token_delta > 0:
                 price_usd = spent / trade.token_delta
             # What each leader bought into, to read its entry rule later.
-            record_leader_entry(leader_entry_path(), leader, trade, quote, spent_usd=spent)
+            record_leader_entry(leader_entry_path(), leader, trade, quote, spent_usd=spent,
+                                value_usd=usd_value)
             self.record_leader_buy(
                 leader, trade.wallet, trade.mint, price_usd, usd_value,
             )

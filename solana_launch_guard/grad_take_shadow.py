@@ -45,7 +45,14 @@ from typing import Any
 from .agent_capital import CapitalBook
 from .agents import AgentRole
 from .copy_lowliq_shadow import impact_pct
-from .entry_context import FloorSkipLog, exit_context_path, record_exit
+from .entry_context import (
+    FloorSkipLog,
+    change_over_last_minute,
+    context_path,
+    exit_context_path,
+    recent_volatility,
+    record_exit,
+)
 from .hunter_shadow_strategy import ShadowRecoveryPolicy, assess_exit
 from .jupiter_quotes import jupiter_prices
 from .momentum_take_shadow import _env_float
@@ -57,6 +64,8 @@ DEFAULT_GRAD_TAKE_BOOK = "launch_guard_grad_take_capital.json"
 GRAD_TAKE_DECISION = "GRADUATE BUY"
 DEFAULT_GRADUATIONS_PATH = "launch_guard_graduations.jsonl"
 EVENTS_DB = os.getenv("LAUNCH_GUARD_DB", "launch_guard.db")
+FAST_PRICES_DB = os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
+BURST_WINDOW_SECONDS = 120.0
 
 
 class GradTakeCapitalBook(CapitalBook):
@@ -78,6 +87,33 @@ def grad_take_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecovery
         base, early_take_pct=take, stop_loss_pct=stop, max_hold_seconds=hold,
         stagnation_window_seconds=max(hold * 2, 1800.0), lock_after_gain_pct=0.0,
         trailing_stop_pct=1000.0, young_token_minutes=0.0)
+
+
+def _last_id_before(connection: sqlite3.Connection, cutoff: float) -> int:
+    """The highest events id received before `cutoff` (epoch seconds), found by binary search
+    on the id (ids grow with time; received_at has no index), so the launch window is
+    read exactly however fast tokens are being created. 0 when nothing is older."""
+    low, high = connection.execute(
+        "SELECT COALESCE(MIN(id), 0), COALESCE(MAX(id), 0) FROM events").fetchone()
+    best = 0
+    while low <= high:
+        middle = (low + high) // 2
+        row = connection.execute(
+            "SELECT id, received_at FROM events WHERE id >= ? ORDER BY id LIMIT 1",
+            (middle,)).fetchone()
+        if row is None:
+            high = middle - 1
+            continue
+        try:
+            at = datetime.fromisoformat(row[1]).timestamp()
+        except (TypeError, ValueError):
+            at = cutoff   # unreadable stamp: treat as the boundary, keep searching lower
+        if at < cutoff:
+            best = int(row[0])
+            low = int(row[0]) + 1
+        else:
+            high = middle - 1
+    return best
 
 
 class CreateIndex:
@@ -107,8 +143,7 @@ class CreateIndex:
         added = 0
         try:
             if not self.loaded:
-                top = connection.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
-                self.last_id = max(0, int(top) - int(self.days * 70_000))
+                self.last_id = _last_id_before(connection, now - self.days * 86400)
             while True:
                 rows = connection.execute(
                     "SELECT id, received_at, mint, payload_json FROM events "
@@ -216,6 +251,7 @@ def close_due_positions(book: CapitalBook, prices: dict[str, float], policy: Sha
         review["mint"] = mint
         if review["state"] in {"EXIT", "EMERGENCY_EXIT"}:
             liquidity = float(held.get("entry_liquidity_usd") or 0)
+            review["entry_liquidity_usd"] = liquidity or None   # the exit log's pool at entry
             slippage = impact_pct(order_usd, liquidity) + cost_pct
             review["fill"] = book.close_shadow_position(
                 GRAD_TAKE_AGENT_ID, mint, fraction=1.0, stage="EXIT",
@@ -272,9 +308,83 @@ def try_entry(
             decision=GRAD_TAKE_DECISION)
     except ValueError as exc:
         return "skip", {"reason": str(exc), "quiet": False}
-    return "bought", {"mint": mint, "price": price, "entry_price": entry_price,
-                      "liquidity": liquidity, "creator_sol": info.get("creator_sol"),
+    created = info.get("created_at")
+    return "bought", {"mint": mint, "symbol": position.get("symbol"), "price": price,
+                      "entry_price": entry_price, "liquidity": liquidity,
+                      "creator_sol": info.get("creator_sol"),
+                      "creator_launches": info.get("creator_launches"),
+                      "graduation_age_s": None if created is None else graduated_at - float(created),
                       "seconds_after_graduation": now - graduated_at, "position": position}
+
+
+class FitGraduations:
+    """When each graduation that fit the entry profile graduated, to count the others that
+    came close before it (a burst: several fitting tokens within BURST_WINDOW_SECONDS)."""
+
+    def __init__(self) -> None:
+        self.at: dict[str, float] = {}
+
+    def add(self, mint: str, graduated_at: float) -> None:
+        self.at.setdefault(mint, graduated_at)
+
+    def prior(self, mint: str, graduated_at: float, window: float = BURST_WINDOW_SECONDS) -> int:
+        return sum(1 for m, t in self.at.items()
+                   if m != mint and graduated_at - window <= t <= graduated_at)
+
+    def prune(self, now: float, keep: float = 3600.0) -> None:
+        for mint in [m for m, t in self.at.items() if now - t > keep]:
+            del self.at[mint]
+
+
+def price_updates(fast_db: str | Path, mint: str, since: float, until: float) -> int | None:
+    """How many recorded Jupiter prices the token had in [since, until] (the recorder writes a
+    row when the price changes, so it counts activity). None when the database is unreadable."""
+    try:
+        connection = sqlite3.connect(f"file:{fast_db}?mode=ro", uri=True, timeout=5)
+        try:
+            return int(connection.execute(
+                "SELECT COUNT(*) FROM jup_prices WHERE mint = ? AND at BETWEEN ? AND ?",
+                (mint, since, until)).fetchone()[0])
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return None
+
+
+def record_graduate_entry(path: str | Path, detail: dict[str, Any], *, graduated_at: float,
+                          fit_before: int, fast_db: str | Path = FAST_PRICES_DB,
+                          now: float | None = None) -> dict[str, Any]:
+    """Append one line to the entry-context log for a grad-take buy: the profile it matched
+    (creator buy and launches, graduation age, pool), how late it was bought, how many other
+    fitting graduations came in the 2 minutes before (bursts lost more in the replay), and the
+    price activity and moves before the buy. Reads only the indexed price table. Never raises."""
+    at = time.time() if now is None else now
+    mint = str(detail.get("mint"))
+
+    def rounded(value: Any, digits: int = 1) -> Any:
+        return None if value is None else round(float(value), digits)
+
+    line = {
+        "at": datetime.fromtimestamp(at).astimezone().isoformat(timespec="seconds"),
+        "agent": GRAD_TAKE_AGENT_ID, "mint": mint, "symbol": detail.get("symbol"),
+        "decision": GRAD_TAKE_DECISION, "price": detail.get("price"),
+        "entry_price": detail.get("entry_price"), "venue": "graduated", "graduated": True,
+        "pool_usd": rounded(detail.get("liquidity"), 0),
+        "creator_sol": rounded(detail.get("creator_sol"), 2),
+        "creator_launches": detail.get("creator_launches"),
+        "graduation_age_s": rounded(detail.get("graduation_age_s")),
+        "seconds_after_graduation": rounded(detail.get("seconds_after_graduation")),
+        "fit_graduations_prior_2min": fit_before,
+        "price_updates_since_graduation": price_updates(fast_db, mint, graduated_at, at),
+        "chg_60s_pct": rounded(change_over_last_minute(fast_db, mint, at)),
+        "vol_30s_pct": rounded(recent_volatility(fast_db, mint, at)),
+    }
+    try:
+        with Path(path).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(line) + "\n")
+    except OSError as exc:
+        LOGGER.warning("grad-take: entry context not written: %s", exc)
+    return line
 
 
 def _dexscreener_pool(mint: str) -> dict[str, Any] | None:
@@ -334,6 +444,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         max_open, policy.early_take_pct, policy.stop_loss_pct, policy.max_hold_seconds, cost_pct)
     LOGGER.warning("grad-take: loaded %d creates", index.refresh())
     decided: set[str] = set()
+    fits = FitGraduations()
     while True:
         try:
             now = time.time()
@@ -350,6 +461,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                 LOGGER.info("GRAD-TAKE SELL %s %s %s", review["mint"][:8], review["state"],
                             review["reasons"][-1])
             for at, mint in due:
+                if entry_block_reason(index.info(mint), at, max_graduation_age_s=max_grad_age,
+                                      min_creator_sol=min_creator_sol,
+                                      max_creator_launches=max_launches) is None:
+                    fits.add(mint, at)
                 final = now - at >= delay + window - args.interval
                 outcome, detail = try_entry(
                     book, mint, at, index=index, prices=prices, liquidity_of=_dexscreener_pool,
@@ -364,8 +479,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                                 "price %.3g, entry %.3g", mint[:8], detail["seconds_after_graduation"],
                                 detail["creator_sol"] or 0, detail["liquidity"], detail["price"],
                                 detail["entry_price"])
+                    record_graduate_entry(context_path(), detail, graduated_at=at,
+                                          fit_before=fits.prior(mint, at), now=now)
                 elif not detail.get("quiet"):
                     LOGGER.info("GRAD-TAKE skipped %s: %s", mint[:8], detail["reason"])
+            fits.prune(now)
             if len(decided) > 5000:
                 decided = {m for _, m in read_graduations(grad_path, now, 600)} & decided
         except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:

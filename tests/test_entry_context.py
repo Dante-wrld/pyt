@@ -323,3 +323,30 @@ def test_record_exit_never_raises_and_skips_a_review_without_a_fill(tmp_path):
                  "return_pct": -3, "holding_seconds": 30}},
         db_path=tmp_path / "nope.db", fast_db_path=tmp_path / "nope2.db")
     assert line is not None and line["path_5s"] == [] and line["liquidity_entry_usd"] is None
+
+
+def test_record_exit_prefers_the_entry_pool_the_book_passes(tmp_path):
+    from solana_launch_guard.entry_context import record_exit
+    line = record_exit(tmp_path / "e.jsonl", "grad-take-v1", {
+        "mint": "M", "state": "EXIT", "reasons": ["take"], "entry_liquidity_usd": 52000.0,
+        "fill": {"opened_at": "2026-10-05T10:00:00+00:00",
+                 "closed_at": "2026-10-05T10:01:00+00:00", "entry_price": 1.0,
+                 "return_pct": 4.0, "holding_seconds": 60}},
+        db_path=tmp_path / "nope.db", fast_db_path=tmp_path / "nope2.db")
+    assert line["liquidity_entry_usd"] == 52000
+
+
+def test_a_leader_entry_records_the_buy_value_even_without_usdc(tmp_path):
+    from types import SimpleNamespace
+
+    from solana_launch_guard.entry_context import record_leader_entry
+    trade = SimpleNamespace(mint="M" * 44, token_delta=1000.0)
+    quote = SimpleNamespace(symbol="MMM", price_usd=0.05, pair_created_at_ms=None, liquidity_usd=9000.0,
+                            market_cap_usd=50000.0, price_change_m5_pct=3.0, volume_m5_usd=100.0,
+                            volume_h1_usd=1000.0, volume_h24_usd=9000.0, buys_m5=5, sells_m5=2,
+                            buys_h1=40, sells_h1=30)
+    out = tmp_path / "leaders.jsonl"
+    line = record_leader_entry(out, "Rowdy", trade, quote, spent_usd=0.0, value_usd=50.0)
+    assert line["spent_usd"] is None and line["value_usd"] == 50.0
+    assert line["fill_price_usd"] is None                       # no USDC spend, so no measured fill
+    assert record_leader_entry(out, "Rowdy", trade, None)["value_usd"] is None

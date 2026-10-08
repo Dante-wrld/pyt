@@ -56,3 +56,20 @@ launch_guard_trend_evidence.json*
 launch_guard_swing_capital.json*
 # Paper capital books (wide-v1, wide-fresh-v1, momentum-take-v1, ...)
 launch_guard_*_capital.json*
+
+# Copies of .env made before edits hold the same keys (.env.bak_YYYYMMDD...).
+.env.bak*
+# Runtime state of the running bots: logs, SQLite side files, books, context logs.
+*.log
+*.db-wal
+*.db-shm
+launch_guard_*.jsonl
+launch_guard_*_capital.json
+launch_guard_agent_capital_archived_*.json
+launch_guard_position_quotes.json
+launch_guard_young_rebuy_watches.json
+.book_backups/
+.corrupted_db_backup/
+.away_log.md
+size_simulation_report_*.md
+.DS_Store

@@ -297,12 +297,14 @@ def leader_entry_path() -> str:
 
 def record_leader_entry(
     path: str | Path, leader: str, trade: Any, quote: Any, *,
-    spent_usd: float = 0.0, now: float | None = None,
+    spent_usd: float = 0.0, value_usd: float = 0.0, now: float | None = None,
 ) -> dict[str, Any]:
     """Append one line describing the market a leader bought into, from the quote
     the copy monitor already fetched for that trade (no extra API call): pair age,
     liquidity, market cap, the 5-minute price move, volume and trade counts, the
-    leader's size and its fill price against the quote. Never raises."""
+    leader's size and its fill price against the quote. `value_usd` is the buy's size
+    however it is known (the USDC spent, else the tokens at the quote's price), so
+    leaders who do not pay in USDC still get a size. Never raises."""
     at = time.time() if now is None else now
     created = getattr(quote, "pair_created_at_ms", None) if quote else None
     tokens = float(getattr(trade, "token_delta", 0) or 0)
@@ -317,6 +319,7 @@ def record_leader_entry(
         "leader": leader, "mint": getattr(trade, "mint", None),
         "symbol": getattr(quote, "symbol", None) if quote else None,
         "spent_usd": rounded(spent_usd, 2) if spent_usd else None,
+        "value_usd": rounded(value_usd, 2) if value_usd else None,
         "fill_price_usd": fill, "quote_price_usd": price,
         "fill_vs_quote_pct": (rounded((fill / price - 1) * 100) if fill and price else None),
         "pair_age_min": (rounded((at * 1000 - float(created)) / 60_000)
@@ -429,7 +432,8 @@ def record_exit(
             connection.close()
     except (sqlite3.Error, OSError):
         pass
-    entry_liquidity = entry_row[1] if entry_row else None
+    # A book that knows its pool at entry (grad-take: tokens off the board) passes it.
+    entry_liquidity = review.get("entry_liquidity_usd") or (entry_row[1] if entry_row else None)
     exit_liquidity = review.get("liquidity_usd") or (exit_row[1] if exit_row else None)
     peak = review.get("post_entry_peak")
     reasons = review.get("reasons") or []

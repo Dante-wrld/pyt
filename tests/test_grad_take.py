@@ -149,3 +149,65 @@ def test_the_create_index_counts_creator_launches_and_reads_incrementally(tmp_pa
     connection.close()
     assert index.refresh(NOW + 1) == 1
     assert index.info("M4")["creator_launches"] == 2                            # "once" has launched again
+
+
+def test_the_launch_window_starts_at_the_first_event_inside_it(tmp_path):
+    from solana_launch_guard.grad_take_shadow import _last_id_before
+
+    db = tmp_path / "ordered.db"
+    _events_db(db, [("CREATE", f"M{i}", "c", 1.0, age) for i, age in
+                    enumerate((9000, 7000, 5000, 3000, 1000, 10))])          # ids 1..6, oldest first
+    connection = sqlite3.connect(db)
+    try:
+        assert _last_id_before(connection, NOW - 4000) == 3                   # ids 1-3 are older
+        assert _last_id_before(connection, NOW - 99999) == 0                  # nothing older
+        assert _last_id_before(connection, NOW + 1) == 6                      # everything older
+    finally:
+        connection.close()
+
+
+def test_bursts_count_only_other_fitting_graduations_shortly_before():
+    from solana_launch_guard.grad_take_shadow import FitGraduations
+
+    fits = FitGraduations()
+    for mint, at in (("A", 1000.0), ("B", 1050.0), ("C", 1100.0), ("D", 1300.0)):
+        fits.add(mint, at)
+    assert fits.prior("C", 1100.0) == 2            # A and B came within 2 minutes before
+    assert fits.prior("D", 1300.0) == 0            # C was 200 s earlier
+    assert fits.prior("A", 1000.0) == 0
+    fits.prune(now=1000.0 + 3600 + 1)
+    assert "A" not in fits.at and "D" in fits.at
+
+
+def test_a_buy_writes_its_entry_line(tmp_path):
+    from solana_launch_guard.grad_take_shadow import record_graduate_entry
+
+    fast = tmp_path / "fast.db"
+    connection = sqlite3.connect(fast)
+    connection.execute("CREATE TABLE jup_prices (at REAL, latency_ms REAL, mint TEXT, price REAL, block_id INT)")
+    for i in range(7):
+        connection.execute("INSERT INTO jup_prices VALUES (?, 50, ?, ?, NULL)", (GRAD + 5 * i, MINT, 1 + i / 100))
+    connection.commit()
+    connection.close()
+    out = tmp_path / "entries.jsonl"
+    detail = {"mint": MINT, "symbol": "GGG", "price": 1.06, "entry_price": 1.0606, "liquidity": 52087.4,
+              "creator_sol": 85.0, "creator_launches": 1, "graduation_age_s": 4.2,
+              "seconds_after_graduation": 33.0}
+    line = record_graduate_entry(out, detail, graduated_at=GRAD, fit_before=3, fast_db=fast, now=GRAD + 33)
+    assert line["agent"] == GRAD_TAKE_AGENT_ID and line["pool_usd"] == 52087
+    assert (line["creator_sol"], line["creator_launches"], line["fit_graduations_prior_2min"]) == (85.0, 1, 3)
+    assert line["price_updates_since_graduation"] == 7
+    assert json.loads(out.read_text())["mint"] == MINT
+    # an unreadable price database never stops the buy
+    bad = record_graduate_entry(tmp_path / "x.jsonl", detail, graduated_at=GRAD, fit_before=0,
+                                fast_db=tmp_path / "missing.db", now=GRAD + 33)
+    assert bad["price_updates_since_graduation"] is None
+
+
+def test_the_exit_carries_the_entry_pool_size(tmp_path):
+    book = _book(tmp_path)
+    assert _enter(book, pool=52_000.0)[0] == "bought"
+    entry = book.load()["agents"][GRAD_TAKE_AGENT_ID]["positions"][MINT]["entry_price"]
+    sold = close_due_positions(book, {MINT: entry * 1.06}, grad_take_policy(), order_usd=10.0,
+                               cost_pct=1.2, now=NOW)
+    assert sold and sold[0]["entry_liquidity_usd"] == 52_000.0
