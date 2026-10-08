@@ -187,10 +187,14 @@ def recent_leader_mints(path: str | Path, now: float, minutes: float) -> list[st
 
 def select_mints(
     snapshot: Mapping[str, Any], held: Iterable[str], now: float, *,
-    max_age_minutes: float, cap: int,
+    max_age_minutes: float, cap: int, after: Iterable[str] = (),
 ) -> list[str]:
-    """Held mints first, then ranked candidates, then tracked ones, keeping
-    only tokens younger than max_age_minutes (unknown age is skipped)."""
+    """`held` first, then the board's ranked candidates, then tracked ones (only tokens
+    younger than max_age_minutes; unknown age is skipped), then `after` while room is left.
+    `after` is for nice-to-have history (tokens a book already sold, older graduations,
+    leader buys): on 2026-10-08 grad-take's ~90 recently traded tokens sat ahead of
+    everything else and filled the cap, so new graduations and fresh board tokens - the
+    entry filters' data - were never priced."""
     chosen: list[str] = []
     seen: set[str] = set()
 
@@ -215,6 +219,8 @@ def select_mints(
                 continue
             if 0 <= age < max_age_minutes:
                 add(row.get("mint"))
+    for mint in after:
+        add(mint)
     return chosen
 
 
@@ -346,7 +352,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     base = max(args.interval, 3.0)
     max_age = _env_float("FAST_PRICES_MAX_AGE_MINUTES", 60.0)
-    cap = int(_env_float("FAST_PRICES_MAX_MINTS", 60))
+    # 100 = two 50-id Jupiter requests per cycle, the same as 60 took.
+    cap = int(_env_float("FAST_PRICES_MAX_MINTS", 100))
     heartbeat = _env_float("FAST_PRICES_HEARTBEAT_SECONDS", 30.0)
     keep_seconds = _env_float("FAST_PRICES_KEEP_DAYS", 7.0) * 86400
     track_hours = _env_float("FAST_PRICES_TRACK_TRADED_HOURS", 6.0)
@@ -366,15 +373,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         try:
             now = time.time()
             held = held_mints(book_paths())
-            kept = [m for m in recently_traded_mints(book_paths(), now, track_hours)
-                    if m not in set(held)]
-            graduated = [m for m in recent_graduated_mints(grad_path, now, grad_minutes)
-                         if m not in set(held) and m not in set(kept)]
-            leaders = [m for m in recent_leader_mints(leader_path, now, leader_minutes)
-                       if m not in set(held) and m not in set(kept) and m not in set(graduated)]
+            # Order is priority under the cap: open positions, then graduations of the last
+            # FAST_PRICES_NEW_GRADUATED_MINUTES (grad-take buys 30 s after graduation and
+            # logs the path before it), then the board (young/momentum entry filters), then
+            # history: tokens already sold, older graduations, leader buys.
+            graduated = recent_graduated_mints(grad_path, now, grad_minutes)
+            new_cut = now - _env_float("FAST_PRICES_NEW_GRADUATED_MINUTES", 5.0) * 60
+            fresh_grads = recent_graduated_mints(grad_path, now, (now - new_cut) / 60)
+            kept = recently_traded_mints(book_paths(), now, track_hours)
+            leaders = recent_leader_mints(leader_path, now, leader_minutes)
             mints = select_mints(
-                _read_snapshot(snapshot_path), held + kept + graduated + leaders, now,
-                max_age_minutes=max_age, cap=cap)
+                _read_snapshot(snapshot_path), held + fresh_grads, now,
+                max_age_minutes=max_age, cap=cap, after=graduated + kept + leaders)
             if mints:
                 run_cycle(store, fetcher, mints, heartbeat_seconds=heartbeat)
             if now - last_prune > 3600:

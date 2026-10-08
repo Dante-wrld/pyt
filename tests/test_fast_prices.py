@@ -155,3 +155,12 @@ def test_recent_leader_mints_reads_the_leader_log(tmp_path):
     assert recent_leader_mints(log, NOW, 10) == ["NEW"]
     assert recent_leader_mints(log, NOW, 0) == []
     assert recent_leader_mints(tmp_path / "none.jsonl", NOW, 60) == []
+
+
+def test_history_never_crowds_out_the_board_or_new_graduations():
+    snap = {"candidates": [{"mint": "BOARD", "pair_created_at_ms": (NOW - 300) * 1000}]}
+    sold = [f"SOLD{i}" for i in range(90)]                        # grad-take's recently traded tokens
+    chosen = select_mints(snap, ["HELD", "NEWGRAD"], NOW, max_age_minutes=60, cap=60, after=sold)
+    assert chosen[:3] == ["HELD", "NEWGRAD", "BOARD"]
+    assert len(chosen) == 60 and chosen[3:] == sold[:57]
+    assert select_mints({}, ["A"], NOW, max_age_minutes=60, cap=5, after=["A", "B"]) == ["A", "B"]
