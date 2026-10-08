@@ -1,0 +1,280 @@
+"""Pool tick recorder for the graduation books (research data, paper only).
+
+The grad books price their positions from Jupiter every 5 seconds. Their losses are pool
+drains: on 2026-10-08 every big loss went from above the -1% stop to -25..-99% between two
+readings, so no stop at that cadence can act. This process watches the pools themselves over a
+WebSocket (Solana accountSubscribe on the pool's token vault and SOL vault): every swap changes
+a vault, so the price (SOL in the pool / tokens in the pool) arrives within a slot, about 20
+updates a second on a fresh graduate, instead of one reading per 5 seconds.
+
+It watches every graduation that fits grad-take's entry profile (the same CreateIndex and
+entry_block_reason rules) from GRAD_TICKS_START_SECONDS (default 20) after it graduates for
+GRAD_TICKS_WATCH_SECONDS (default 720), and anything grad-take-v1 or grad-solo-v1 holds, and
+writes each update to launch_guard_pool_ticks.db:
+
+  pool_ticks(at, mint, slot, base_reserve, quote_reserve, price_sol)
+
+The pool comes from Jupiter's token API (graduatedPool), the vaults from one
+getTokenAccountsByOwner call each. Nothing trades here: the ticks are for replaying the grad
+books' exits at slot resolution (would a drain rule or a sub-second stop have got out
+earlier, and at what price) before any book is switched to them.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import sqlite3
+import ssl
+import time
+import urllib.request
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any
+
+from .grad_take_shadow import (
+    DEFAULT_GRAD_SOLO_BOOK,
+    DEFAULT_GRAD_TAKE_BOOK,
+    JUPITER_TOKEN_URL,
+    CreateIndex,
+    entry_block_reason,
+    read_graduations,
+)
+from .momentum_take_shadow import _env_float
+
+LOGGER = logging.getLogger("solana_launch_guard.pool_ticks")
+
+DEFAULT_TICKS_DB = "launch_guard_pool_ticks.db"
+WSOL_MINT = "So11111111111111111111111111111111111111112"
+PUBLIC_WS = "wss://api.mainnet-beta.solana.com"
+
+
+class TickStore:
+    def __init__(self, path: str | Path) -> None:
+        self.db = sqlite3.connect(str(path), timeout=10)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS pool_ticks (at REAL NOT NULL, mint TEXT NOT NULL, "
+            "slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS idx_pool_ticks_mint ON pool_ticks(mint, at)")
+        self.db.commit()
+        self.pending: list[tuple[Any, ...]] = []
+
+    def add(self, row: tuple[Any, ...]) -> None:
+        self.pending.append(row)
+
+    def flush(self) -> int:
+        if not self.pending:
+            return 0
+        rows, self.pending = self.pending, []
+        self.db.executemany("INSERT INTO pool_ticks VALUES (?, ?, ?, ?, ?, ?)", rows)
+        self.db.commit()
+        return len(rows)
+
+    def prune(self, before: float) -> None:
+        self.db.execute("DELETE FROM pool_ticks WHERE at < ?", (before,))
+        self.db.commit()
+
+
+def price_sol(base_reserve: float, quote_reserve: float) -> float | None:
+    """The pool's price in SOL per token: SOL in the pool over tokens in the pool."""
+    if base_reserve <= 0 or quote_reserve <= 0:
+        return None
+    return quote_reserve / base_reserve
+
+
+def vault_amount(notification: dict[str, Any]) -> tuple[int, int, float] | None:
+    """(subscription id, slot, ui token amount) from an accountNotification, or None."""
+    try:
+        params = notification["params"]
+        result = params["result"]
+        amount = result["value"]["data"]["parsed"]["info"]["tokenAmount"]["uiAmount"]
+        return int(params["subscription"]), int(result["context"]["slot"]), float(amount or 0)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def held_grad_mints(paths: Iterable[str | Path]) -> list[str]:
+    held: list[str] = []
+    for path in paths:
+        try:
+            agents = json.loads(Path(path).read_text()).get("agents", {})
+        except (OSError, ValueError):
+            continue
+        for account in agents.values():
+            held.extend(m for m in (account.get("positions") or {}) if m not in held)
+    return held
+
+
+def watch_targets(
+    now: float, graduations: list[tuple[float, str]], held: Iterable[str], fits: Callable[[str, float], bool],
+    *, start_after: float, watch_for: float,
+) -> dict[str, float]:
+    """mint -> watch-until epoch: fitting graduations from `start_after` seconds after they
+    graduate for `watch_for` seconds, and every held mint for at least another minute."""
+    targets: dict[str, float] = {}
+    for at, mint in graduations:
+        if at + start_after <= now <= at + start_after + watch_for and fits(mint, at):
+            targets[mint] = at + start_after + watch_for
+    for mint in held:
+        targets[mint] = max(targets.get(mint, 0.0), now + 60.0)
+    return targets
+
+
+def _json(url: str, ctx: ssl.SSLContext) -> Any:
+    request = urllib.request.Request(url, headers={"Accept": "application/json",
+                                                   "User-Agent": "launch-guard-ticks"})
+    with urllib.request.urlopen(request, timeout=10, context=ctx) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def resolve_vaults(mint: str, rpc: Any, ctx: ssl.SSLContext) -> tuple[str, str, str] | None:
+    """(pool, token vault, SOL vault) for a graduated token, or None if not found yet."""
+    try:
+        rows = _json(JUPITER_TOKEN_URL + mint, ctx)
+        token = next((t for t in rows or [] if isinstance(t, dict) and t.get("id") == mint), None)
+        pool = (token or {}).get("graduatedPool")
+        if not pool:
+            return None
+        vaults = []
+        for owned in (mint, WSOL_MINT):
+            result, error = rpc._call("getTokenAccountsByOwner", [  # noqa: SLF001
+                pool, {"mint": owned}, {"encoding": "jsonParsed", "commitment": "confirmed"}])
+            accounts = (result or {}).get("value") or []
+            if error or not accounts:
+                return None
+            vaults.append(accounts[0]["pubkey"])
+        return pool, vaults[0], vaults[1]
+    except Exception as exc:  # noqa: BLE001 - try again next round
+        LOGGER.info("pool ticks: vaults for %s not found: %s", mint[:8], exc)
+        return None
+
+
+async def run(store: TickStore, *, ws_url: str, rpc: Any, index: CreateIndex, grad_path: str,
+              books: list[str], start_after: float, watch_for: float) -> None:
+    import certifi
+    import websockets
+
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    vaults: dict[str, tuple[str, str, str]] = {}        # mint -> (pool, token vault, sol vault)
+    next_try: dict[str, float] = {}                      # mint -> when to look for its pool again
+    while True:
+        try:
+            async with websockets.connect(ws_url, ssl=ctx, max_size=2**22, ping_interval=20) as ws:
+                LOGGER.warning("pool ticks: connected to %s", ws_url)
+                request_id = 0
+                pending: dict[int, tuple[str, str]] = {}  # request id -> (mint, "base"|"quote")
+                subs: dict[int, tuple[str, str]] = {}     # subscription id -> (mint, side)
+                by_mint: dict[str, list[int]] = {}
+                state: dict[str, dict[str, float]] = {}
+                last_refresh = last_flush = 0.0
+                while True:
+                    now = time.time()
+                    if now - last_refresh >= 2.0:
+                        last_refresh = now
+                        index.refresh(now)
+                        targets = watch_targets(
+                            now, read_graduations(grad_path, now, start_after + watch_for + 60),
+                            held_grad_mints(books),
+                            lambda m, at: entry_block_reason(
+                                index.info(m), at, max_graduation_age_s=60, min_creator_sol=10,
+                                max_creator_launches=1) is None,
+                            start_after=start_after, watch_for=watch_for)
+                        for mint in targets:
+                            if mint in by_mint:
+                                continue
+                            if mint not in vaults:
+                                if now < next_try.get(mint, 0.0):
+                                    continue
+                                found = await asyncio.to_thread(resolve_vaults, mint, rpc, ctx)
+                                if found is None:
+                                    next_try[mint] = now + 10.0   # Jupiter may not list the pool yet
+                                    continue
+                                vaults[mint] = found
+                            by_mint[mint] = []
+                            for side, account in (("base", vaults[mint][1]), ("quote", vaults[mint][2])):
+                                request_id += 1
+                                pending[request_id] = (mint, side)
+                                await ws.send(json.dumps({
+                                    "jsonrpc": "2.0", "id": request_id, "method": "accountSubscribe",
+                                    "params": [account, {"encoding": "jsonParsed",
+                                                         "commitment": "processed"}]}))
+                        for mint in [m for m in by_mint if m not in targets]:
+                            for sub in by_mint.pop(mint):
+                                subs.pop(sub, None)
+                                request_id += 1
+                                await ws.send(json.dumps({"jsonrpc": "2.0", "id": request_id,
+                                                          "method": "accountUnsubscribe",
+                                                          "params": [sub]}))
+                            state.pop(mint, None)
+                        if len(vaults) > 2000:
+                            for mint in [m for m in vaults if m not in targets]:
+                                vaults.pop(mint, None)
+                    if now - last_flush >= 1.0:
+                        last_flush = now
+                        store.flush()
+                    try:
+                        message = json.loads(await asyncio.wait_for(ws.recv(), timeout=1.0))
+                    except asyncio.TimeoutError:
+                        continue
+                    if "id" in message and message.get("id") in pending:
+                        mint, side = pending.pop(message["id"])
+                        sub = message.get("result")
+                        if isinstance(sub, int):
+                            if mint in by_mint:
+                                subs[sub] = (mint, side)
+                                by_mint[mint].append(sub)
+                            else:   # the watch ended before the subscription was confirmed
+                                request_id += 1
+                                await ws.send(json.dumps({"jsonrpc": "2.0", "id": request_id,
+                                                          "method": "accountUnsubscribe",
+                                                          "params": [sub]}))
+                        continue
+                    parsed = vault_amount(message)
+                    if parsed is None or parsed[0] not in subs:
+                        continue
+                    sub, slot, amount = parsed
+                    mint, side = subs[sub]
+                    book = state.setdefault(mint, {})
+                    book[side] = amount
+                    price = price_sol(book.get("base", 0.0), book.get("quote", 0.0))
+                    if price is not None:
+                        store.add((time.time(), mint, slot, book["base"], book["quote"], price))
+        except Exception as exc:  # noqa: BLE001 - reconnect and resubscribe
+            LOGGER.warning("pool ticks: connection lost (%s); reconnecting", exc)
+            store.flush()
+            await asyncio.sleep(2.0)
+
+
+def main(argv: list[str] | None = None) -> None:
+    from .eval_cli import _load_dotenv
+    from .wallet import SolanaRpc
+
+    _load_dotenv()
+    parser = argparse.ArgumentParser(
+        prog="launch-guard-pool-ticks",
+        description="record grad pools' reserves over a WebSocket (research data, paper only)")
+    parser.add_argument("--db", default=os.getenv("POOL_TICKS_DB", DEFAULT_TICKS_DB))
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    store = TickStore(args.db)
+    store.prune(time.time() - _env_float("POOL_TICKS_KEEP_DAYS", 7.0) * 86400)
+    http = os.getenv("SOLANA_RPC_HTTP_URL", "https://api.mainnet-beta.solana.com")
+    ws_url = os.getenv("SOLANA_RPC_WS_URL") or (
+        http.replace("https://", "wss://").replace("http://", "ws://"))
+    start_after = _env_float("GRAD_TICKS_START_SECONDS", 20.0)
+    watch_for = _env_float("GRAD_TICKS_WATCH_SECONDS", 720.0)
+    books = [os.getenv("GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK),
+             os.getenv("GRAD_SOLO_BOOK_PATH", DEFAULT_GRAD_SOLO_BOOK)]
+    index = CreateIndex(days=_env_float("GRAD_TAKE_CREATOR_DAYS", 3.0))
+    LOGGER.warning("pool ticks: %s, fitting graduations from +%gs for %gs plus grad-book holdings, "
+                   "loaded %d creates", args.db, start_after, watch_for, index.refresh())
+    asyncio.run(run(store, ws_url=ws_url, rpc=SolanaRpc(http), index=index,
+                    grad_path=os.getenv("GRADUATIONS_PATH", "launch_guard_graduations.jsonl"),
+                    books=books, start_after=start_after, watch_for=watch_for))
+
+
+if __name__ == "__main__":
+    main()
