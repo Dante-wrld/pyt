@@ -1,0 +1,379 @@
+"""grad-take-v1: buy a high-start token just after it graduates, take a small gain fast (paper only).
+
+2026-10-07 replay of 405 recorded graduations (5-second Jupiter paths, 1.2% cost): tokens whose
+creator bought 10 SOL or more and that graduated within a minute of creation reached +15% 67% of
+the time (median 3.6 minutes in) - and 65% of those then fell below -50% inside 15 minutes, in
+one gap between readings. A trailing exit (young-step, young-guard) lost 22% per trade on them;
+holding for a runner is the mistake. A small take and a tight stop were the best of the grid:
+
+    take +5% / stop -5% / 10 min hold: 88% wins, +0.53% per trade (+$21.6 per 405 trades at $10)
+
+That is break-even-sized and one day of data (372 of the 405 are Oct 7), so this is a paper test.
+
+Entry, in order (each rule is a replay finding; the pool floor is the one it did not test):
+
+  - the token graduated GRAD_TAKE_ENTRY_DELAY_SECONDS (default 30) to +GRAD_TAKE_ENTRY_WINDOW_SECONDS
+    (default 90) ago, so it is bought 30 s after graduation when a fresh price exists;
+  - it graduated within GRAD_TAKE_MAX_GRADUATION_AGE_SECONDS (default 60) of being created;
+  - its creator bought at least GRAD_TAKE_MIN_CREATOR_BUY_SOL (default 10) in the create;
+  - its creator launched no other token in the last GRAD_TAKE_CREATOR_DAYS (default 3) days
+    (GRAD_TAKE_MAX_CREATOR_LAUNCHES, default 1: this one);
+  - its pool holds at least GRAD_TAKE_MIN_LIQUIDITY_USD (default 20,000, 0 = off; DEX Screener,
+    unknown means wait, then skip). Skips are logged to launch_guard_floor_skips.jsonl.
+
+Exit: +GRAD_TAKE_TAKE_PCT (5), -GRAD_TAKE_STOP_PCT (5), GRAD_TAKE_MAX_HOLD_SECONDS (600).
+Every fill pays 1.2% flat plus the price impact estimated from the pool
+(copy-lowliq's model). $10 a trade, 4 open at once. Prices come from the shared 5-second
+recorder first. It never trades real money.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import dataclasses
+import json
+import logging
+import os
+import sqlite3
+import time
+from collections import Counter
+from collections.abc import Callable, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .agent_capital import CapitalBook
+from .agents import AgentRole
+from .copy_lowliq_shadow import impact_pct
+from .entry_context import FloorSkipLog, exit_context_path, record_exit
+from .hunter_shadow_strategy import ShadowRecoveryPolicy, assess_exit
+from .jupiter_quotes import jupiter_prices
+from .momentum_take_shadow import _env_float
+
+LOGGER = logging.getLogger("solana_launch_guard.grad_take")
+
+GRAD_TAKE_AGENT_ID = "grad-take-v1"
+DEFAULT_GRAD_TAKE_BOOK = "launch_guard_grad_take_capital.json"
+GRAD_TAKE_DECISION = "GRADUATE BUY"
+DEFAULT_GRADUATIONS_PATH = "launch_guard_graduations.jsonl"
+EVENTS_DB = os.getenv("LAUNCH_GUARD_DB", "launch_guard.db")
+
+
+class GradTakeCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TAKE_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
+def grad_take_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
+    """The shared policy with only the take, the stop and the hold limit able to exit."""
+    base = base or ShadowRecoveryPolicy.from_env()
+    take = _env_float("GRAD_TAKE_TAKE_PCT", 5.0)
+    stop = _env_float("GRAD_TAKE_STOP_PCT", 5.0)
+    hold = _env_float("GRAD_TAKE_MAX_HOLD_SECONDS", 600.0)
+    if take <= 0 or not 0 < stop < 100 or hold <= 0:
+        raise ValueError("GRAD_TAKE_TAKE_PCT and GRAD_TAKE_MAX_HOLD_SECONDS must be positive "
+                         "and GRAD_TAKE_STOP_PCT between 0 and 100")
+    return dataclasses.replace(
+        base, early_take_pct=take, stop_loss_pct=stop, max_hold_seconds=hold,
+        stagnation_window_seconds=max(hold * 2, 1800.0), lock_after_gain_pct=0.0,
+        trailing_stop_pct=1000.0, young_token_minutes=0.0)
+
+
+class CreateIndex:
+    """What the launch feed saw when each recent token was created, read from the events
+    table by id (it has no index on the mint, so a lookup by mint scans ~10 s): when, the
+    creator's buy in SOL and the creator's wallet, plus how many tokens each creator made."""
+
+    def __init__(self, db_path: str | Path = EVENTS_DB, *, days: float = 3.0,
+                 keep_seconds: float = 6 * 3600) -> None:
+        self.db_path = str(db_path)
+        self.days = days
+        self.keep_seconds = keep_seconds
+        self.by_mint: dict[str, tuple[float, float, str]] = {}
+        self.launches: Counter[str] = Counter()
+        self._created: list[tuple[float, str]] = []   # (ts, creator) for the launch window
+        self.last_id = 0
+        self.loaded = False
+
+    def refresh(self, now: float | None = None) -> int:
+        """Read the CREATE events added since the last call; the first call reads the window."""
+        now = time.time() if now is None else now
+        try:
+            connection = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=10)
+        except sqlite3.Error as exc:
+            LOGGER.warning("grad-take: events db unreadable: %s", exc)
+            return 0
+        added = 0
+        try:
+            if not self.loaded:
+                top = connection.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+                self.last_id = max(0, int(top) - int(self.days * 70_000))
+            while True:
+                rows = connection.execute(
+                    "SELECT id, received_at, mint, payload_json FROM events "
+                    "WHERE id > ? AND event_kind = 'CREATE' ORDER BY id LIMIT 20000",
+                    (self.last_id,)).fetchall()
+                if not rows:
+                    break
+                for row_id, received, mint, payload in rows:
+                    self.last_id = row_id
+                    try:
+                        data = json.loads(payload)
+                        ts = datetime.fromisoformat(received).timestamp()
+                        creator = str(data.get("traderPublicKey") or "")
+                        sol = float(data.get("solAmount") or 0)
+                    except (ValueError, TypeError):
+                        continue
+                    if now - ts > self.days * 86400:
+                        continue
+                    self.launches[creator] += 1
+                    self._created.append((ts, creator))
+                    if now - ts <= self.keep_seconds:
+                        self.by_mint[str(mint)] = (ts, sol, creator)
+                    added += 1
+                if len(rows) < 20000:
+                    break
+        except sqlite3.Error as exc:
+            LOGGER.warning("grad-take: events read failed: %s", exc)
+        finally:
+            connection.close()
+        self.loaded = True
+        self._prune(now)
+        return added
+
+    def _prune(self, now: float) -> None:
+        for mint in [m for m, v in self.by_mint.items() if now - v[0] > self.keep_seconds]:
+            del self.by_mint[mint]
+        cutoff = now - self.days * 86400
+        drop = 0
+        while drop < len(self._created) and self._created[drop][0] < cutoff:
+            self.launches[self._created[drop][1]] -= 1
+            drop += 1
+        if drop:
+            del self._created[:drop]
+
+    def info(self, mint: str) -> dict[str, Any] | None:
+        row = self.by_mint.get(mint)
+        if row is None:
+            return None
+        ts, sol, creator = row
+        return {"created_at": ts, "creator_sol": sol, "creator": creator,
+                "creator_launches": self.launches.get(creator, 0)}
+
+
+def entry_block_reason(
+    info: dict[str, Any] | None, graduated_at: float, *, max_graduation_age_s: float,
+    min_creator_sol: float, max_creator_launches: int,
+) -> str | None:
+    """None if the token fits the high-start profile, otherwise why not."""
+    if info is None:
+        return "no create event seen for it"
+    age = graduated_at - float(info["created_at"])
+    if age < 0 or age > max_graduation_age_s:
+        return f"graduated {age:.0f}s after creation (limit {max_graduation_age_s:g}s)"
+    if float(info["creator_sol"]) < min_creator_sol:
+        return f"creator bought {float(info['creator_sol']):.2f} SOL (needs {min_creator_sol:g})"
+    if max_creator_launches > 0 and int(info["creator_launches"]) > max_creator_launches:
+        return f"creator launched {info['creator_launches']} tokens recently (limit {max_creator_launches})"
+    return None
+
+
+def read_graduations(path: str | Path, now: float, max_age_s: float) -> list[tuple[float, str]]:
+    """(graduated_at, mint) for graduations within max_age_s, oldest first."""
+    try:
+        with Path(path).open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - 60_000))
+            lines = handle.read().decode("utf-8", errors="ignore").splitlines()
+    except OSError:
+        return []
+    found: dict[str, float] = {}
+    for line in lines:
+        try:
+            row = json.loads(line)
+            at, mint = float(row["at"]), str(row["mint"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if 0 <= now - at <= max_age_s:
+            found.setdefault(mint, at)
+    return sorted((at, mint) for mint, at in found.items())
+
+
+def close_due_positions(book: CapitalBook, prices: dict[str, float], policy: ShadowRecoveryPolicy,
+                        *, order_usd: float, cost_pct: float, now: float) -> list[dict[str, Any]]:
+    """Mark every open position and sell those the take, stop or hold limit says to; the sale
+    pays the pool's impact again plus the flat cost."""
+    sold = []
+    account = (book.load() or {}).get("agents", {}).get(GRAD_TAKE_AGENT_ID, {})
+    for mint, held in list(account.get("positions", {}).items()):
+        price = prices.get(mint)
+        if not price or price <= 0:
+            continue
+        marked = book.mark_shadow_position(GRAD_TAKE_AGENT_ID, mint, price)
+        review = assess_exit(marked, {"price": price, "price_currency": "USD"}, policy, now=now)
+        review["mint"] = mint
+        if review["state"] in {"EXIT", "EMERGENCY_EXIT"}:
+            liquidity = float(held.get("entry_liquidity_usd") or 0)
+            slippage = impact_pct(order_usd, liquidity) + cost_pct
+            review["fill"] = book.close_shadow_position(
+                GRAD_TAKE_AGENT_ID, mint, fraction=1.0, stage="EXIT",
+                slippage_pct=min(slippage, 99.0))
+            sold.append(review)
+    return sold
+
+
+def try_entry(
+    book: CapitalBook, mint: str, graduated_at: float, *, index: CreateIndex,
+    prices: dict[str, float], liquidity_of: Callable[[str], dict[str, Any] | None],
+    skip_log: Callable[[dict[str, Any], float], None] | None, now: float, order_usd: float,
+    max_open: int, min_liquidity_usd: float, max_graduation_age_s: float,
+    min_creator_sol: float, max_creator_launches: int, final: bool,
+) -> tuple[str, dict[str, Any] | None]:
+    """Decide on one graduation. Returns ("bought" | "skip" | "wait", detail); "wait" means a
+    price or the pool size is not known yet and the next cycle may try again (unless `final`)."""
+    reason = entry_block_reason(
+        index.info(mint), graduated_at, max_graduation_age_s=max_graduation_age_s,
+        min_creator_sol=min_creator_sol, max_creator_launches=max_creator_launches)
+    if reason is not None:
+        return "skip", {"reason": reason, "quiet": True}
+    account = (book.load() or {}).get("agents", {}).get(GRAD_TAKE_AGENT_ID, {})
+    positions = account.get("positions", {})
+    if mint in positions:
+        return "skip", {"reason": "already held", "quiet": True}
+    if len(positions) >= max_open or float(account.get("cash_usd", 0)) < order_usd:
+        return "skip", {"reason": "no free slot", "quiet": False}
+    price = prices.get(mint)
+    if not price or price <= 0:
+        return ("skip", {"reason": "no price", "quiet": False}) if final else ("wait", None)
+    pool = liquidity_of(mint) if min_liquidity_usd > 0 else {"liquidity_usd": 0.0}
+    liquidity = float((pool or {}).get("liquidity_usd") or 0)
+    if min_liquidity_usd > 0 and liquidity <= 0:
+        return ("skip", {"reason": "pool size unknown", "quiet": False}) if final else ("wait", None)
+    if liquidity < min_liquidity_usd:
+        if skip_log is not None:
+            skip_log({"mint": mint, "symbol": (pool or {}).get("symbol") or mint[:8],
+                      "decision": GRAD_TAKE_DECISION, "price": price, "liquidity_usd": liquidity,
+                      "pair_created_at_ms": (pool or {}).get("pair_created_at_ms")},
+                     min_liquidity_usd)
+        return "skip", {"reason": f"pool ${liquidity:,.0f} under the ${min_liquidity_usd:,.0f} floor",
+                        "quiet": False}
+    entry_price = price * (1 + impact_pct(order_usd, liquidity) / 100) if liquidity > 0 else price
+    info = index.info(mint) or {}
+    try:
+        position = book.reserve_shadow_buy(
+            agent_id=GRAD_TAKE_AGENT_ID, mint=mint,
+            symbol=str((pool or {}).get("symbol") or mint[:8]), amount_usd=order_usd,
+            entry_price=entry_price, price_currency="USD", entry_liquidity_usd=liquidity,
+            max_order_usd=order_usd, max_open_positions=max_open,
+            pair_address=(pool or {}).get("pair_address"),
+            pair_created_at_ms=(pool or {}).get("pair_created_at_ms"),
+            decision=GRAD_TAKE_DECISION)
+    except ValueError as exc:
+        return "skip", {"reason": str(exc), "quiet": False}
+    return "bought", {"mint": mint, "price": price, "entry_price": entry_price,
+                      "liquidity": liquidity, "creator_sol": info.get("creator_sol"),
+                      "seconds_after_graduation": now - graduated_at, "position": position}
+
+
+def _dexscreener_pool(mint: str) -> dict[str, Any] | None:
+    from .market import DexScreenerOracle
+
+    try:
+        quote = asyncio.run(DexScreenerOracle().quote_many([mint], chain="solana")).get(mint)
+    except Exception as exc:  # noqa: BLE001 - an outage just means "unknown, wait"
+        LOGGER.info("grad-take: pool lookup for %s failed: %s", mint[:8], exc)
+        return None
+    if quote is None:
+        return None
+    return {"liquidity_usd": quote.liquidity_usd, "symbol": getattr(quote, "symbol", None),
+            "pair_address": getattr(quote, "pair_address", None),
+            "pair_created_at_ms": quote.pair_created_at_ms}
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    from .eval_cli import _load_dotenv
+
+    _load_dotenv()
+    parser = argparse.ArgumentParser(
+        prog="launch-guard-grad-take",
+        description="grad-take-v1: paper-only buy of high-start tokens just after graduation "
+        "with a +5%% take and -5%% stop (never trades real money)")
+    parser.add_argument("--book", default=os.getenv("GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK))
+    parser.add_argument("--interval", type=float, default=_env_float("GRAD_TAKE_INTERVAL_SECONDS", 5.0))
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--status", action="store_true")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    book = GradTakeCapitalBook(args.book)
+    book.initialize(40)
+    if args.status:
+        payload = book.load() or {}
+        print(json.dumps({**book.performance(GRAD_TAKE_AGENT_ID), "open": payload.get("agents", {}).get(
+            GRAD_TAKE_AGENT_ID, {}).get("positions", {})}, indent=2))
+        return
+    policy = grad_take_policy()
+    order_usd = _env_float("GRAD_TAKE_ORDER_USD", 10.0)
+    max_open = int(_env_float("GRAD_TAKE_MAX_OPEN_POSITIONS", 4))
+    cost_pct = _env_float("GRAD_TAKE_COST_PCT", 1.2)
+    delay = _env_float("GRAD_TAKE_ENTRY_DELAY_SECONDS", 30.0)
+    window = _env_float("GRAD_TAKE_ENTRY_WINDOW_SECONDS", 90.0)
+    min_liquidity = _env_float("GRAD_TAKE_MIN_LIQUIDITY_USD", 20000.0)
+    max_grad_age = _env_float("GRAD_TAKE_MAX_GRADUATION_AGE_SECONDS", 60.0)
+    min_creator_sol = _env_float("GRAD_TAKE_MIN_CREATOR_BUY_SOL", 10.0)
+    max_launches = int(_env_float("GRAD_TAKE_MAX_CREATOR_LAUNCHES", 1))
+    grad_path = os.getenv("GRADUATIONS_PATH", DEFAULT_GRADUATIONS_PATH)
+    index = CreateIndex(days=_env_float("GRAD_TAKE_CREATOR_DAYS", 3.0))
+    skip_log = FloorSkipLog(GRAD_TAKE_AGENT_ID)
+    LOGGER.warning(
+        "grad-take-v1 (paper only): buy %gs after graduation tokens graduating within %gs of "
+        "creation whose creator bought >=%g SOL (and launched <=%d tokens in %g days), pool >= $%g, "
+        "$%g a trade, %d open max, take +%g%% stop -%g%% hold %gs, cost %.1f%% + impact",
+        delay, max_grad_age, min_creator_sol, max_launches, index.days, min_liquidity, order_usd,
+        max_open, policy.early_take_pct, policy.stop_loss_pct, policy.max_hold_seconds, cost_pct)
+    LOGGER.warning("grad-take: loaded %d creates", index.refresh())
+    decided: set[str] = set()
+    while True:
+        try:
+            now = time.time()
+            index.refresh(now)
+            held = list((book.load() or {}).get("agents", {}).get(GRAD_TAKE_AGENT_ID, {})
+                        .get("positions", {}))
+            due = [(at, m) for at, m in read_graduations(grad_path, now, delay + window)
+                   if m not in decided and now - at >= delay]
+            wanted = held + [m for _, m in due]
+            prices = jupiter_prices(wanted) if wanted else {}
+            for review in close_due_positions(book, prices, policy, order_usd=order_usd,
+                                              cost_pct=cost_pct, now=now):
+                record_exit(exit_context_path(), GRAD_TAKE_AGENT_ID, review)
+                LOGGER.info("GRAD-TAKE SELL %s %s %s", review["mint"][:8], review["state"],
+                            review["reasons"][-1])
+            for at, mint in due:
+                final = now - at >= delay + window - args.interval
+                outcome, detail = try_entry(
+                    book, mint, at, index=index, prices=prices, liquidity_of=_dexscreener_pool,
+                    skip_log=skip_log, now=now, order_usd=order_usd, max_open=max_open,
+                    min_liquidity_usd=min_liquidity, max_graduation_age_s=max_grad_age,
+                    min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final)
+                if outcome == "wait":
+                    continue
+                decided.add(mint)
+                if outcome == "bought":
+                    LOGGER.info("GRAD-TAKE BUY %s %.0fs after graduation: creator %.1f SOL, pool $%.0f, "
+                                "price %.3g, entry %.3g", mint[:8], detail["seconds_after_graduation"],
+                                detail["creator_sol"] or 0, detail["liquidity"], detail["price"],
+                                detail["entry_price"])
+                elif not detail.get("quiet"):
+                    LOGGER.info("GRAD-TAKE skipped %s: %s", mint[:8], detail["reason"])
+            if len(decided) > 5000:
+                decided = {m for _, m in read_graduations(grad_path, now, 600)} & decided
+        except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
+            LOGGER.warning("grad-take cycle skipped: %s", exc)
+        if args.once:
+            return
+        time.sleep(max(args.interval, 3.0))
+
+
+if __name__ == "__main__":
+    main()

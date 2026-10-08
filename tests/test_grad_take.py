@@ -1,0 +1,151 @@
+"""grad-take-v1: buy high-start graduates shortly after graduation, small take, tight stop."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+
+from solana_launch_guard.grad_take_shadow import (
+    GRAD_TAKE_AGENT_ID,
+    CreateIndex,
+    GradTakeCapitalBook,
+    close_due_positions,
+    entry_block_reason,
+    grad_take_policy,
+    read_graduations,
+    try_entry,
+)
+
+MINT = "G" * 44
+NOW = time.time()
+GRAD = NOW - 35
+
+
+def _book(tmp_path):
+    book = GradTakeCapitalBook(tmp_path / "grad.json")
+    book.initialize(40)
+    return book
+
+
+class _Index:
+    def __init__(self, **info):
+        self._info = {"created_at": GRAD - 10, "creator_sol": 85.0, "creator": "C", "creator_launches": 1}
+        self._info.update(info)
+
+    def info(self, mint):
+        return self._info if mint == MINT else None
+
+
+def _enter(book, index=None, *, price=1.0, pool=22_000.0, final=False, skip=None, **kw):
+    args = dict(index=index or _Index(), prices={MINT: price} if price else {},
+                liquidity_of=lambda m: {"liquidity_usd": pool, "symbol": "GGG"} if pool is not None else None,
+                skip_log=skip, now=NOW, order_usd=10.0, max_open=4, min_liquidity_usd=20_000.0,
+                max_graduation_age_s=60.0, min_creator_sol=10.0, max_creator_launches=1, final=final)
+    args.update(kw)
+    return try_entry(book, MINT, GRAD, **args)
+
+
+def test_the_profile_rules():
+    ok = dict(max_graduation_age_s=60, min_creator_sol=10, max_creator_launches=1)
+    info = {"created_at": 100.0, "creator_sol": 85.0, "creator": "C", "creator_launches": 1}
+    assert entry_block_reason(info, 130.0, **ok) is None
+    assert "after creation" in entry_block_reason(info, 200.0, **ok)             # graduated slowly
+    assert "SOL" in entry_block_reason(dict(info, creator_sol=0.5), 130.0, **ok)  # small creator buy
+    assert "launched" in entry_block_reason(dict(info, creator_launches=4), 130.0, **ok)
+    assert "no create" in entry_block_reason(None, 130.0, **ok)
+
+
+def test_a_fitting_token_is_bought_with_impact_in_the_price(tmp_path):
+    book = _book(tmp_path)
+    outcome, detail = _enter(book)
+    assert outcome == "bought"
+    assert detail["entry_price"] > 1.0                                          # impact raised it
+    assert detail["entry_price"] < 1.01                                         # ~0.06% in a $22k pool
+    assert MINT in book.load()["agents"][GRAD_TAKE_AGENT_ID]["positions"]
+
+
+def test_a_thin_pool_is_skipped_and_logged(tmp_path):
+    seen = []
+    outcome, detail = _enter(_book(tmp_path), pool=12_000.0, skip=lambda c, f: seen.append((c["liquidity_usd"], f)))
+    assert outcome == "skip" and "floor" in detail["reason"]
+    assert seen == [(12_000.0, 20_000.0)]
+
+
+def test_a_missing_price_or_pool_waits_then_gives_up(tmp_path):
+    book = _book(tmp_path)
+    assert _enter(book, price=None)[0] == "wait"
+    assert _enter(book, pool=None)[0] == "wait"
+    assert _enter(book, price=None, final=True)[0] == "skip"
+    assert _enter(book, pool=None, final=True)[0] == "skip"
+    assert not book.load()["agents"][GRAD_TAKE_AGENT_ID]["positions"]
+
+
+def test_a_floor_of_zero_skips_the_pool_lookup(tmp_path):
+    outcome, _ = _enter(_book(tmp_path), pool=None, min_liquidity_usd=0.0)
+    assert outcome == "bought"
+
+
+def test_slots_and_one_position_per_token(tmp_path):
+    book = _book(tmp_path)
+    assert _enter(book)[0] == "bought"
+    outcome, detail = _enter(book)
+    assert outcome == "skip" and detail["reason"] == "already held"
+    assert _enter(book, max_open=1)[0] == "skip"
+
+
+def test_take_stop_and_hold(tmp_path):
+    policy = grad_take_policy()
+    assert (policy.early_take_pct, policy.stop_loss_pct, policy.max_hold_seconds) == (5.0, 5.0, 600.0)
+    for price, exits in ((1.0, False), (1.05, True), (0.94, True)):
+        book = GradTakeCapitalBook(tmp_path / f"b{price}.json")
+        book.initialize(40)
+        assert _enter(book, pool=1e9, min_liquidity_usd=0.0)[0] == "bought"
+        entry = book.load()["agents"][GRAD_TAKE_AGENT_ID]["positions"][MINT]["entry_price"]
+        sold = close_due_positions(book, {MINT: entry * price}, policy, order_usd=10.0, cost_pct=1.2, now=NOW)
+        assert bool(sold) is exits
+    # a hold that ran out
+    book = GradTakeCapitalBook(tmp_path / "hold.json")
+    book.initialize(40)
+    _enter(book)
+    entry = book.load()["agents"][GRAD_TAKE_AGENT_ID]["positions"][MINT]["entry_price"]
+    assert close_due_positions(book, {MINT: entry}, policy, order_usd=10.0, cost_pct=1.2, now=NOW + 700)
+
+
+def test_the_graduation_tail_reads_recent_rows_only(tmp_path):
+    path = tmp_path / "g.jsonl"
+    rows = [{"at": NOW - 500, "mint": "OLD"}, {"at": NOW - 40, "mint": "A"}, {"at": NOW - 10, "mint": "B"}]
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
+    assert [m for _, m in read_graduations(path, NOW, 120)] == ["A", "B"]
+    assert read_graduations(tmp_path / "missing.jsonl", NOW, 120) == []
+
+
+def _events_db(path, rows):
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, received_at TEXT NOT NULL, "
+                       "event_kind TEXT NOT NULL, mint TEXT, payload_json TEXT NOT NULL)")
+    for kind, mint, creator, sol, age in rows:
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(NOW - age))
+        connection.execute("INSERT INTO events (received_at, event_kind, mint, payload_json) VALUES (?,?,?,?)",
+                           (stamp, kind, mint, json.dumps({"traderPublicKey": creator, "solAmount": sol})))
+    connection.commit()
+    connection.close()
+
+
+def test_the_create_index_counts_creator_launches_and_reads_incrementally(tmp_path):
+    db = tmp_path / "events.db"
+    _events_db(db, [("CREATE", "M1", "serial", 85.0, 600), ("CREATE", "M2", "serial", 2.0, 300),
+                    ("CREATE", "M3", "once", 85.0, 120), ("LEADER_SELL", "M3", "x", 0, 100),
+                    ("CREATE", "OLD", "serial", 85.0, 5 * 86400)])
+    index = CreateIndex(db)
+    assert index.refresh(NOW) == 3                                              # the 5-day-old one is outside the window
+    assert index.info("M3")["creator_launches"] == 1 and index.info("M3")["creator_sol"] == 85.0
+    assert index.info("M1")["creator_launches"] == 2
+    assert index.info("OLD") is None and index.info("NOPE") is None
+    connection = sqlite3.connect(db)
+    connection.execute("INSERT INTO events (received_at, event_kind, mint, payload_json) VALUES (?,?,?,?)",
+                       (time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(NOW)), "CREATE", "M4",
+                        json.dumps({"traderPublicKey": "once", "solAmount": 90})))
+    connection.commit()
+    connection.close()
+    assert index.refresh(NOW + 1) == 1
+    assert index.info("M4")["creator_launches"] == 2                            # "once" has launched again
