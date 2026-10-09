@@ -44,6 +44,7 @@ BOOKS = [
     ("young-step-v1", "launch_guard_young_step_capital.json", 10, True),
     ("young-guard-v1", "launch_guard_young_guard_capital.json", 10, True),
     ("young-rebuy-v1", "launch_guard_young_rebuy_capital.json", 10, True),
+    ("young-combo-v1", "launch_guard_young_combo_capital.json", 10, False),
     ("hunter-v1", "launch_guard_agent_capital.json", 5, True),
     ("copy-v1", "launch_guard_agent_capital.json", 5, False),
     ("copy-lowliq-v1", "launch_guard_copy_lowliq_capital.json", 5, False),

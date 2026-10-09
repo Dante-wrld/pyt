@@ -81,11 +81,14 @@ DIP_AGENT_ID = "young-dip-v1"
 STEP_AGENT_ID = "young-step-v1"
 GUARD_AGENT_ID = "young-guard-v1"
 REBUY_AGENT_ID = "young-rebuy-v1"
+COMBO_AGENT_ID = "young-combo-v1"
 DEFAULT_TRAIL_BOOK = "launch_guard_young_trail_capital.json"
 DEFAULT_DIP_BOOK = "launch_guard_young_dip_capital.json"
 DEFAULT_STEP_BOOK = "launch_guard_young_step_capital.json"
 DEFAULT_GUARD_BOOK = "launch_guard_young_guard_capital.json"
 DEFAULT_REBUY_BOOK = "launch_guard_young_rebuy_capital.json"
+DEFAULT_COMBO_BOOK = "launch_guard_young_combo_capital.json"
+DEFAULT_COMBO_WATCH_PATH = "launch_guard_young_combo_watches.json"
 FAST_PRICES_DB = os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
 
 
@@ -152,6 +155,15 @@ class YoungRebuyCapitalBook(CapitalBook):
     )
 
 
+class YoungComboCapitalBook(CapitalBook):
+    """young-combo-v1, the first of the merged young agents: young-big's entries and exit
+    (+15% take, -10% stop, 10 min) with a re-buy watcher after every exit whose peak was
+    +10% to +30% (RebuyConfig.combo_from_env), the re-buy using the same exit."""
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (COMBO_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 def young_guard_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
     """young-big's entries with no take-profit and one floor: the entry stop's distance
     (YOUNG_GUARD_TRAIL_PCT points, default 10) behind the peak, never under the entry
@@ -202,7 +214,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         prog="launch-guard-young-trail",
         description="young-trail-v1 / young-dip-v1: paper-only young-big variants "
         "(never trades real money)")
-    parser.add_argument("--variant", choices=("trail", "dip", "step", "guard", "rebuy"), required=True)
+    parser.add_argument("--variant", choices=("trail", "dip", "step", "guard", "rebuy", "combo"), required=True)
     parser.add_argument("--book", default=None)
     parser.add_argument(
         "--interval", type=float,
@@ -218,15 +230,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     step = args.variant == "step"
     guard = args.variant in ("guard", "rebuy")      # young-rebuy-v1 runs young-guard's rules
     rebuy = args.variant == "rebuy"
+    combo = args.variant == "combo"     # young-combo-v1: young-big's rules plus the re-buy watcher
     agent_id = (DIP_AGENT_ID if dip else STEP_AGENT_ID if step else REBUY_AGENT_ID if rebuy
-                else GUARD_AGENT_ID if guard else TRAIL_AGENT_ID)
+                else COMBO_AGENT_ID if combo else GUARD_AGENT_ID if guard else TRAIL_AGENT_ID)
     book_path = args.book or (
-        os.getenv("YOUNG_DIP_BOOK_PATH", DEFAULT_DIP_BOOK) if dip
+        os.getenv("YOUNG_COMBO_BOOK_PATH", DEFAULT_COMBO_BOOK) if combo
+        else os.getenv("YOUNG_DIP_BOOK_PATH", DEFAULT_DIP_BOOK) if dip
         else os.getenv("YOUNG_STEP_BOOK_PATH", DEFAULT_STEP_BOOK) if step
         else os.getenv("YOUNG_REBUY_BOOK_PATH", DEFAULT_REBUY_BOOK) if rebuy
         else os.getenv("YOUNG_GUARD_BOOK_PATH", DEFAULT_GUARD_BOOK) if guard
         else os.getenv("YOUNG_TRAIL_BOOK_PATH", DEFAULT_TRAIL_BOOK))
-    book = (YoungDipCapitalBook if dip else YoungStepCapitalBook if step
+    book = (YoungComboCapitalBook if combo else YoungDipCapitalBook if dip else YoungStepCapitalBook if step
             else YoungRebuyCapitalBook if rebuy else YoungGuardCapitalBook if guard
             else YoungTrailCapitalBook)(book_path)
     book.initialize(40)  # four $10 positions, as young-big-v1
@@ -235,8 +249,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         open_positions = payload.get("agents", {}).get(agent_id, {}).get("positions", {})
         print(json.dumps({**book.performance(agent_id), "open": open_positions}, indent=2))
         return
-    policy = (young_step_policy() if step else young_guard_policy() if guard
-              else young_trail_policy())
+    policy = (young_big_policy() if combo else young_step_policy() if step
+              else young_guard_policy() if guard else young_trail_policy())
     max_age = young_big_max_token_age_minutes()
     order_usd = paper_order_usd()
     jupiter = JupiterQuotes()
@@ -247,11 +261,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     max_open = int(_env_float("YOUNG_BIG_MAX_OPEN_POSITIONS", 4))
     max_change = young_dip_max_prior_change_pct() if dip else None
     watcher = (RebuyWatcher(RebuyConfig.from_env(),
-                            os.getenv("YOUNG_REBUY_WATCH_PATH", DEFAULT_WATCH_PATH))
-               if rebuy else None)
+                            os.getenv("YOUNG_REBUY_WATCH_PATH", DEFAULT_WATCH_PATH)) if rebuy
+               else RebuyWatcher(RebuyConfig.combo_from_env(),
+                                 os.getenv("YOUNG_COMBO_WATCH_PATH", DEFAULT_COMBO_WATCH_PATH)) if combo
+               else None)
     snapshot_path = os.getenv(
         "RECOMMENDATION_SNAPSHOT_PATH", "launch_guard_recommendations.json")
     exit_text = (
+        f"take +{policy.early_take_pct:g}% (young-big's exit), plus a re-buy after any exit "
+        f"that peaked +{watcher.config.min_peak_pct:g}..{watcher.config.max_peak_pct:g}%: "
+        f"{watcher.config.min_pullback_pct:g}% under the sale, {watcher.config.bounce_pct:g}% "
+        f"bounce, within {watcher.config.window_minutes:g} min" if combo and watcher is not None else
         ("young-guard rules plus a re-buy after the pullback: " if rebuy else "") +
         f"peak trail {policy.peak_trail_pts:g} points behind the peak with a "
         f"{policy.step_confirm_readings}-poll guard on the whole floor (no take)" if guard else
@@ -313,14 +333,18 @@ def main(argv: Sequence[str] | None = None) -> None:
                             exit_at = datetime.fromisoformat(str(fill["closed_at"])).timestamp()
                         except (KeyError, ValueError):
                             exit_at = time.time()
+                        peak = float(review.get("post_entry_peak") or 0)
+                        peak_pct = (peak / entry_price - 1) * 100 if peak > 0 and entry_price > 0 else None
                         if watcher.on_exit(
                                 mint=review["mint"],
                                 symbol=symbols.get(review["mint"], review["mint"][:8]),
                                 exit_price=entry_price * (1 + float(review.get("return_pct") or 0) / 100),
                                 exit_at=exit_at, return_pct=float(fill.get("return_pct") or 0),
-                                was_rebuy=fill.get("decision") == REBUY_DECISION):
-                            LOGGER.info("YOUNG-REBUY WATCH %s stopped out at %+.1f%%",
-                                        review["mint"][:8], float(fill.get("return_pct") or 0))
+                                was_rebuy=fill.get("decision") == REBUY_DECISION,
+                                peak_pct=peak_pct):
+                            LOGGER.info("YOUNG-REBUY WATCH %s sold at %+.1f%% (peak %s)",
+                                        review["mint"][:8], float(fill.get("return_pct") or 0),
+                                        "?" if peak_pct is None else f"{peak_pct:+.0f}%")
                     LOGGER.info("%s SELL %s %s %s", agent_id.upper(), review["mint"][:8],
                                 review["state"], review["reasons"][-1])
             if watcher is not None and watcher.active:

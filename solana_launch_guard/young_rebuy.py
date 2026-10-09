@@ -50,6 +50,14 @@ class RebuyConfig:
     bounce_pct: float = 10.0
     min_loss_pct: float = 9.0
     max_loss_pct: float = 40.0
+    # young-combo-v1: watch after a winning exit too (min_loss_pct is then ignored), but only
+    # tokens whose peak while held was in [min_peak_pct, max_peak_pct): it ran, but not a big
+    # pump. Replay 2026-10-08 (126 young exits, re-buy on a 10% pullback + 10% bounce, +15%
+    # take on the re-buy): after a win with a +10..30% peak +5.3% a re-buy (34), after a loss
+    # with a +10..30% peak +6.0% (11), after a loss that never reached +10% -5.5% (26).
+    watch_wins: bool = False
+    min_peak_pct: float | None = None
+    max_peak_pct: float | None = None
 
     @classmethod
     def from_env(cls) -> RebuyConfig:
@@ -69,6 +77,32 @@ class RebuyConfig:
             raise ValueError(
                 "YOUNG_REBUY_*: window and bounce must be positive, the pullback limits "
                 "0 <= min < max < 100 and the loss threshold not negative")
+        return config
+
+    @classmethod
+    def combo_from_env(cls) -> RebuyConfig:
+        """young-combo-v1's re-buy rules (YOUNG_COMBO_REBUY_*): watch after any exit whose peak
+        was +10% to +30%, re-buy on a 10% pullback under the sale price and a 10% bounce off the
+        low within 60 minutes; never after a sale worse than -40% (a collapse)."""
+        config = cls(
+            window_minutes=_env_float("YOUNG_COMBO_REBUY_WINDOW_MINUTES", 60.0),
+            min_pullback_pct=_env_float("YOUNG_COMBO_REBUY_MIN_PULLBACK_PCT", 10.0),
+            max_pullback_pct=_env_float("YOUNG_COMBO_REBUY_MAX_PULLBACK_PCT", 60.0),
+            bounce_pct=_env_float("YOUNG_COMBO_REBUY_BOUNCE_PCT", 10.0),
+            min_loss_pct=0.0,
+            max_loss_pct=_env_float("YOUNG_COMBO_REBUY_MAX_LOSS_PCT", 40.0),
+            watch_wins=True,
+            min_peak_pct=_env_float("YOUNG_COMBO_REBUY_MIN_PEAK_PCT", 10.0),
+            max_peak_pct=_env_float("YOUNG_COMBO_REBUY_MAX_PEAK_PCT", 30.0),
+        )
+        if (config.window_minutes <= 0 or config.bounce_pct <= 0 or config.min_pullback_pct < 0
+                or not 0 < config.max_loss_pct <= 100
+                or config.max_pullback_pct <= config.min_pullback_pct or config.max_pullback_pct >= 100
+                or config.min_peak_pct is None or config.max_peak_pct is None
+                or config.max_peak_pct <= config.min_peak_pct):
+            raise ValueError(
+                "YOUNG_COMBO_REBUY_*: window and bounce must be positive, the pullback limits "
+                "0 <= min < max < 100, the max loss in (0, 100] and the peak band min < max")
         return config
 
 
@@ -111,18 +145,27 @@ class RebuyWatcher:
         return list(self.watches)
 
     def on_exit(self, *, mint: str, symbol: str, exit_price: float, exit_at: float,
-                return_pct: float, was_rebuy: bool, now: float | None = None) -> bool:
-        """Start watching a token that was just stopped out for a loss."""
+                return_pct: float, was_rebuy: bool, peak_pct: float | None = None,
+                now: float | None = None) -> bool:
+        """Start watching a token that was just sold: a stop-out for a loss, or (watch_wins)
+        any exit, limited to the configured band of peaks while it was held."""
         if was_rebuy or mint in self.watches or exit_price <= 0:
             return False
-        if return_pct > -self.config.min_loss_pct:
+        if not self.config.watch_wins and return_pct > -self.config.min_loss_pct:
+            return False
+        if self.config.min_peak_pct is not None and (
+                peak_pct is None or peak_pct < self.config.min_peak_pct):
+            return False
+        if self.config.max_peak_pct is not None and peak_pct is not None and (
+                peak_pct >= self.config.max_peak_pct):
             return False
         if return_pct < -self.config.max_loss_pct:
             # The sale itself was the collapse (a rug or liquidity pull gaps -90% in seconds): the
             # exit price is already the wreck, so the pullback measure below would never call it a rug.
             return False
         self.watches[mint] = {"symbol": symbol, "exit_price": exit_price,
-                              "exit_at": exit_at, "low": None}
+                              "exit_at": exit_at, "low": None, "exit_return_pct": return_pct,
+                              "peak_pct": peak_pct}
         self._save()
         return True
 

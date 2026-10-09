@@ -188,3 +188,95 @@ class RebuyAccount:
         import json
         self.data = json.loads(path.read_text())["agents"][REBUY_AGENT_ID]
         self.positions = self.data.get("positions", {})
+
+
+# --- young-combo-v1: watch after wins too, in a band of peaks ------------------------------
+
+def _combo(tmp_path=None):
+    return RebuyWatcher(RebuyConfig.combo_from_env(), tmp_path / "combo.json" if tmp_path else None)
+
+
+def test_the_combo_rules_default_and_validate(monkeypatch):
+    config = RebuyConfig.combo_from_env()
+    assert (config.window_minutes, config.min_pullback_pct, config.max_pullback_pct, config.bounce_pct,
+            config.max_loss_pct, config.watch_wins, config.min_peak_pct, config.max_peak_pct) == (
+        60.0, 10.0, 60.0, 10.0, 40.0, True, 10.0, 30.0)
+    monkeypatch.setenv("YOUNG_COMBO_REBUY_MAX_PEAK_PCT", "5")
+    with pytest.raises(ValueError):
+        RebuyConfig.combo_from_env()
+    assert RebuyConfig.from_env().watch_wins is False             # young-rebuy-v1 is unchanged
+
+
+def test_the_combo_watches_wins_and_losses_that_ran_but_not_big_pumps():
+    w = _combo()
+    assert _stop(w, return_pct=+13.8, peak_pct=18.0) is True       # a +15% take that peaked +18%
+    w = _combo()
+    assert _stop(w, return_pct=-11.0, peak_pct=15.0) is True       # ran to +15% then stopped us out
+    w = _combo()
+    assert _stop(w, return_pct=-11.0, peak_pct=4.0) is False       # never worked: no re-buy
+    assert _stop(w, return_pct=+13.8, peak_pct=45.0) is False      # a big pump: a different strategy
+    assert _stop(w, return_pct=+13.8, peak_pct=None) is False      # no peak known: no evidence
+    assert _stop(w, return_pct=-55.0, peak_pct=20.0) is False      # the sale itself was a collapse
+    assert _stop(w, return_pct=+13.8, peak_pct=18.0, was_rebuy=True) is False
+
+
+def test_young_rebuys_rule_ignores_the_peak():
+    w = _watcher()
+    assert _stop(w, peak_pct=2.0) is True                          # a stop-out is watched whatever its peak
+
+
+def test_the_combo_loop_takes_profit_watches_and_rebuys(tmp_path, monkeypatch):
+    import json
+    import time
+
+    from solana_launch_guard import wide_shadow, young_trail_shadow as shadow
+    from solana_launch_guard.young_trail_shadow import COMBO_AGENT_ID, YoungComboCapitalBook
+
+    mint = "C" * 44
+    book_path = tmp_path / "combo_loop.json"
+    book = YoungComboCapitalBook(book_path)
+    book.initialize(40)
+    book.reserve_shadow_buy(agent_id=COMBO_AGENT_ID, mint=mint, symbol="CCC", amount_usd=10.0,
+                            entry_price=1.0, price_currency="USD", max_order_usd=10.0)
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text(json.dumps({"generated_at": time.time(), "candidates": []}))
+    monkeypatch.setenv("RECOMMENDATION_SNAPSHOT_PATH", str(snapshot))
+    monkeypatch.setenv("YOUNG_COMBO_WATCH_PATH", str(tmp_path / "combo_watches.json"))
+    monkeypatch.setenv("ENTRY_VENUE_LOOKUP", "0")
+    monkeypatch.setattr("solana_launch_guard.eval_cli._load_dotenv", lambda: None)
+    wide_shadow._STEP_BREACHES.clear()
+    prices = {"now": 0.0}
+
+    class FakeJupiter:
+        def __init__(self):
+            self.board_rows = {}
+
+        async def quotes(self, mints):
+            return {m: {"price": prices["now"], "price_currency": "USD"} for m in mints}
+
+        async def entry_price(self, mint):
+            return None
+
+    monkeypatch.setattr(shadow, "JupiterQuotes", FakeJupiter)
+    monkeypatch.setattr(shadow, "jupiter_prices", lambda mints: {m: prices["now"] for m in mints})
+
+    def run():
+        shadow.main(["--variant", "combo", "--once", "--book", str(book_path)])
+
+    def positions():
+        return json.loads(book_path.read_text())["agents"][COMBO_AGENT_ID]["positions"]
+
+    prices["now"] = 1.16            # +16%: young-big's +15% take
+    run()
+    assert mint not in positions()
+    watches = json.loads((tmp_path / "combo_watches.json").read_text())
+    assert mint in watches and watches[mint]["exit_price"] == pytest.approx(1.16)
+    assert watches[mint]["peak_pct"] == pytest.approx(16.0)
+    prices["now"] = 1.00            # 13.8% under the sale: the pullback
+    run()
+    assert mint not in positions()
+    prices["now"] = 1.11            # +11% off the low: re-buy
+    run()
+    held = positions()
+    assert mint in held and held[mint]["decision"] == REBUY_DECISION
+    assert held[mint]["entry_price"] == pytest.approx(1.11)
