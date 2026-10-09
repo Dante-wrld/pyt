@@ -17,8 +17,11 @@ def _iso(seconds_ago):
 def _token(mint="M", age_hours=48, liquidity=80_000, price=1.5, **extra):
     row = {"id": mint, "symbol": mint, "usdPrice": price, "mcap": 5e6, "liquidity": liquidity,
            "holderCount": 900, "organicScore": 55.0, "firstPool": {"createdAt": _iso(age_hours * 3600)},
-           "stats5m": {"priceChange": 0.4, "buyVolume": 100, "sellVolume": 50},
+           "stats5m": {"priceChange": 0.4, "buyVolume": 100, "sellVolume": 50, "numBuys": 12, "numSells": 5,
+                       "numNetBuyers": 4, "numOrganicBuyers": 6, "numTraders": 15, "holderChange": 1.5,
+                       "liquidityChange": -0.2},
            "stats1h": {"priceChange": -1.2, "buyVolume": 900, "sellVolume": 700, "numTraders": 120},
+           "audit": {"topHoldersPercentage": 31.5, "mintAuthorityDisabled": True, "freezeAuthorityDisabled": False},
            "stats24h": {"priceChange": 6.0, "buyVolume": 9000, "sellVolume": 8000}}
     row.update(extra)
     return row
@@ -47,9 +50,12 @@ def test_a_row_carries_price_stats_and_the_lists():
     row = tick_row(_token("OLD"), NOW, "toptraded/1h")
     assert row[1:4] == ("OLD", "OLD", 1.5) and row[6:8] == (900, 55.0)
     assert row[8:11] == (0.4, -1.2, 6.0) and row[11:14] == (150.0, 1600.0, 17000.0)
-    assert row[14] == 120 and row[15] == "toptraded/1h" and len(row) == 16
+    assert row[14] == 120 and row[15] == "toptraded/1h" and len(row) == 30
+    assert row[16:20] == (100, 50, 900, 700)                   # buy and sell dollar volume, 5 min and 1 h
+    assert row[20:25] == (12, 5, 4, 6, 15)                      # buys, sells, net buyers, organic buyers, traders
+    assert row[25:30] == (1.5, -0.2, 31.5, 1, 0)                # holder and liquidity change, top holders, authorities
     sparse = tick_row({"id": "S", "usdPrice": 2.0}, NOW, "x")
-    assert sparse[8:15] == (None,) * 7
+    assert sparse[8:15] == (None,) * 7 and sparse[16:] == (None,) * 14
 
 
 def test_the_store_writes_and_prunes(tmp_path):
@@ -58,3 +64,18 @@ def test_the_store_writes_and_prunes(tmp_path):
     assert store.add([]) == 0
     store.prune(NOW - 50)
     assert sqlite3.connect(tmp_path / "o.db").execute("SELECT mint FROM older_ticks").fetchall() == [("B",)]
+
+
+def test_an_old_database_gains_the_new_columns(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE older_ticks (at REAL NOT NULL, mint TEXT NOT NULL, symbol TEXT, price REAL, mcap REAL, "
+                "liquidity REAL, holders INTEGER, organic REAL, chg5m REAL, chg1h REAL, chg24h REAL, vol5m REAL, "
+                "vol1h REAL, vol24h REAL, traders1h INTEGER, src TEXT)")
+    old.execute("INSERT INTO older_ticks VALUES (1, 'OLD', 'O', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'x')")
+    old.commit()
+    old.close()
+    store = TickStore(path)                                       # migrates in place
+    store.add([tick_row(_token("NEW"), NOW, "x")])
+    rows = sqlite3.connect(path).execute("SELECT mint, buy_vol5m, mint_auth_off FROM older_ticks ORDER BY at").fetchall()
+    assert rows == [("OLD", None, None), ("NEW", 100.0, 1)]

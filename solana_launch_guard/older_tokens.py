@@ -14,7 +14,15 @@ at least OLDER_TOKENS_MIN_AGE_HOURS (default 6) old with at least OLDER_TOKENS_M
 (default 50,000) of liquidity to launch_guard_older_ticks.db:
 
   older_ticks(at, mint, symbol, price, mcap, liquidity, holders, organic, chg5m, chg1h, chg24h,
-              vol5m, vol1h, vol24h, traders1h, src)
+              vol5m, vol1h, vol24h, traders1h, src,
+              buy_vol5m, sell_vol5m, buy_vol1h, sell_vol1h, buys5m, sells5m, buyers_net5m,
+              organic_buyers5m, traders5m, holder_chg5m, liq_chg5m, top_holders_pct,
+              mint_auth_off, freeze_auth_off)
+
+The second line is the buy and sell split, the unique and net buyers and the authority flags
+added 2026-10-09 (the first 14 hours of rows have them NULL): the inputs an accumulation-then-
+breakout test needs (buy-side dollar flow against sell-side, buyers broadening, liquidity and
+holder changes, and whether the mint or freeze authority is still live).
 
 so a day or two of minute-resolution history across the actively traded older tokens can be
 replayed for swing, momentum and mean-reversion entries before any book is built. It never
@@ -51,6 +59,16 @@ STABLES = {
 }
 
 
+BASE_COLUMNS = ("at", "mint", "symbol", "price", "mcap", "liquidity", "holders", "organic", "chg5m", "chg1h",
+                "chg24h", "vol5m", "vol1h", "vol24h", "traders1h", "src")
+FLOW_COLUMNS = (("buy_vol5m", "REAL"), ("sell_vol5m", "REAL"), ("buy_vol1h", "REAL"), ("sell_vol1h", "REAL"),
+                ("buys5m", "INTEGER"), ("sells5m", "INTEGER"), ("buyers_net5m", "INTEGER"),
+                ("organic_buyers5m", "INTEGER"), ("traders5m", "INTEGER"), ("holder_chg5m", "REAL"),
+                ("liq_chg5m", "REAL"), ("top_holders_pct", "REAL"), ("mint_auth_off", "INTEGER"),
+                ("freeze_auth_off", "INTEGER"))
+ALL_COLUMNS = BASE_COLUMNS + tuple(name for name, _ in FLOW_COLUMNS)
+
+
 class TickStore:
     def __init__(self, path: str | Path) -> None:
         self.db = sqlite3.connect(str(path), timeout=10)
@@ -59,13 +77,19 @@ class TickStore:
             "CREATE TABLE IF NOT EXISTS older_ticks (at REAL NOT NULL, mint TEXT NOT NULL, symbol TEXT, "
             "price REAL, mcap REAL, liquidity REAL, holders INTEGER, organic REAL, chg5m REAL, "
             "chg1h REAL, chg24h REAL, vol5m REAL, vol1h REAL, vol24h REAL, traders1h INTEGER, src TEXT)")
+        have = {row[1] for row in self.db.execute("PRAGMA table_info(older_ticks)")}
+        for name, kind in FLOW_COLUMNS:                 # a database from before 2026-10-09 gains the new columns
+            if name not in have:
+                self.db.execute(f"ALTER TABLE older_ticks ADD COLUMN {name} {kind}")
         self.db.execute("CREATE INDEX IF NOT EXISTS idx_older_ticks_mint ON older_ticks(mint, at)")
         self.db.commit()
 
     def add(self, rows: Iterable[tuple[Any, ...]]) -> int:
         rows = list(rows)
         if rows:
-            self.db.executemany("INSERT INTO older_ticks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            marks = ",".join("?" * len(ALL_COLUMNS))
+            self.db.executemany(
+                f"INSERT INTO older_ticks ({', '.join(ALL_COLUMNS)}) VALUES ({marks})", rows)
             self.db.commit()
         return len(rows)
 
@@ -101,10 +125,23 @@ def tick_row(token: dict[str, Any], at: float, src: str) -> tuple[Any, ...]:
         except (TypeError, ValueError):
             return None
 
+    def stat(stats: Any, key: str) -> Any:
+        return stats.get(key) if isinstance(stats, dict) else None
+
+    audit = token.get("audit") if isinstance(token.get("audit"), dict) else {}
+
+    def flag(value: Any) -> int | None:
+        return None if value is None else int(bool(value))
+
     return (at, token.get("id"), token.get("symbol"), token.get("usdPrice"), token.get("mcap"),
             token.get("liquidity"), token.get("holderCount"), token.get("organicScore"),
             change(s5), change(s1), change(s24), _volume(s5), _volume(s1), _volume(s24),
-            (s1 or {}).get("numTraders") if isinstance(s1, dict) else None, src)
+            stat(s1, "numTraders"), src,
+            stat(s5, "buyVolume"), stat(s5, "sellVolume"), stat(s1, "buyVolume"), stat(s1, "sellVolume"),
+            stat(s5, "numBuys"), stat(s5, "numSells"), stat(s5, "numNetBuyers"),
+            stat(s5, "numOrganicBuyers"), stat(s5, "numTraders"), stat(s5, "holderChange"),
+            stat(s5, "liquidityChange"), audit.get("topHoldersPercentage"),
+            flag(audit.get("mintAuthorityDisabled")), flag(audit.get("freezeAuthorityDisabled")))
 
 
 def _pegged(token: dict[str, Any]) -> bool:
