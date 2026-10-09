@@ -82,6 +82,7 @@ STEP_AGENT_ID = "young-step-v1"
 GUARD_AGENT_ID = "young-guard-v1"
 REBUY_AGENT_ID = "young-rebuy-v1"
 COMBO_AGENT_ID = "young-combo-v1"
+AGED_AGENT_ID = "young-aged-v1"
 DEFAULT_TRAIL_BOOK = "launch_guard_young_trail_capital.json"
 DEFAULT_DIP_BOOK = "launch_guard_young_dip_capital.json"
 DEFAULT_STEP_BOOK = "launch_guard_young_step_capital.json"
@@ -89,6 +90,8 @@ DEFAULT_GUARD_BOOK = "launch_guard_young_guard_capital.json"
 DEFAULT_REBUY_BOOK = "launch_guard_young_rebuy_capital.json"
 DEFAULT_COMBO_BOOK = "launch_guard_young_combo_capital.json"
 DEFAULT_COMBO_WATCH_PATH = "launch_guard_young_combo_watches.json"
+DEFAULT_AGED_BOOK = "launch_guard_young_aged_capital.json"
+DEFAULT_AGED_WATCH_PATH = "launch_guard_young_aged_watches.json"
 FAST_PRICES_DB = os.getenv("FAST_PRICES_DB", "launch_guard_fast_prices.db")
 
 
@@ -155,6 +158,16 @@ class YoungRebuyCapitalBook(CapitalBook):
     )
 
 
+class YoungAgedCapitalBook(CapitalBook):
+    """young-aged-v1: young-combo-v1's rules on tokens YOUNG_AGED_MIN..MAX_TOKEN_AGE_MINUTES old
+    (default 9 to 30) instead of under 12. Of young-big's 94 logged entries, the 22 made at 9-12
+    minutes won 73% for +$16.32; the 70 younger ones lost $12.57 (2026-10-09). Tokens past 12
+    minutes were never bought (the age cap), so this also finds out how they do."""
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (AGED_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 class YoungComboCapitalBook(CapitalBook):
     """young-combo-v1, the first of the merged young agents: young-big's entries and exit
     (+15% take, -10% stop, 10 min) with a re-buy watcher after every exit whose peak was
@@ -198,6 +211,25 @@ def young_trail_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecove
         young_big_policy(base), ratchet_arm_pct=arm, ratchet_trail_pct=trail)
 
 
+def entry_window(variant: str) -> tuple[float, float, float]:
+    """(minimum token age, maximum token age in minutes, maximum rise over the last minute in %)
+    for a young variant. young-combo-v1 and young-aged-v1 skip a token up more than
+    YOUNG_COMBO_MAX_PRIOR_RISE_PCT (default 2) in the last minute: of young-big's logged entries
+    the 11 bought after a rise over 2% lost $13 (7 at 2-5% -$4.71, 4 over 5% -$8.32), the rest
+    made money. The other variants keep YOUNG_BIG_MAX_PRIOR_RISE_PCT (default 5)."""
+    merged = variant in ("combo", "aged")
+    rise = (_env_float("YOUNG_COMBO_MAX_PRIOR_RISE_PCT", 2.0) if merged
+            else _env_float("YOUNG_BIG_MAX_PRIOR_RISE_PCT", 5.0))
+    if variant == "aged":
+        low = _env_float("YOUNG_AGED_MIN_TOKEN_AGE_MINUTES", 9.0)
+        high = _env_float("YOUNG_AGED_MAX_TOKEN_AGE_MINUTES", 30.0)
+    else:
+        low, high = 0.0, young_big_max_token_age_minutes()
+    if low < 0 or high <= low or rise < 0:
+        raise ValueError("token age window must be 0 <= min < max and the rise limit not negative")
+    return low, high, rise
+
+
 def young_dip_max_prior_change_pct() -> float:
     """The last-minute change at or below which young-dip-v1 will buy (negative)."""
     drop = _env_float("YOUNG_DIP_MIN_DROP_PCT", 3.0)
@@ -214,7 +246,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         prog="launch-guard-young-trail",
         description="young-trail-v1 / young-dip-v1: paper-only young-big variants "
         "(never trades real money)")
-    parser.add_argument("--variant", choices=("trail", "dip", "step", "guard", "rebuy", "combo"), required=True)
+    parser.add_argument("--variant", choices=("trail", "dip", "step", "guard", "rebuy", "combo", "aged"), required=True)
     parser.add_argument("--book", default=None)
     parser.add_argument(
         "--interval", type=float,
@@ -230,17 +262,20 @@ def main(argv: Sequence[str] | None = None) -> None:
     step = args.variant == "step"
     guard = args.variant in ("guard", "rebuy")      # young-rebuy-v1 runs young-guard's rules
     rebuy = args.variant == "rebuy"
-    combo = args.variant == "combo"     # young-combo-v1: young-big's rules plus the re-buy watcher
+    aged = args.variant == "aged"       # young-aged-v1: young-combo-v1 on 9-30 minute old tokens
+    combo = args.variant in ("combo", "aged")   # young-big's rules plus the re-buy watcher
     agent_id = (DIP_AGENT_ID if dip else STEP_AGENT_ID if step else REBUY_AGENT_ID if rebuy
-                else COMBO_AGENT_ID if combo else GUARD_AGENT_ID if guard else TRAIL_AGENT_ID)
+                else AGED_AGENT_ID if aged else COMBO_AGENT_ID if combo
+                else GUARD_AGENT_ID if guard else TRAIL_AGENT_ID)
     book_path = args.book or (
-        os.getenv("YOUNG_COMBO_BOOK_PATH", DEFAULT_COMBO_BOOK) if combo
+        os.getenv("YOUNG_AGED_BOOK_PATH", DEFAULT_AGED_BOOK) if aged
+        else os.getenv("YOUNG_COMBO_BOOK_PATH", DEFAULT_COMBO_BOOK) if combo
         else os.getenv("YOUNG_DIP_BOOK_PATH", DEFAULT_DIP_BOOK) if dip
         else os.getenv("YOUNG_STEP_BOOK_PATH", DEFAULT_STEP_BOOK) if step
         else os.getenv("YOUNG_REBUY_BOOK_PATH", DEFAULT_REBUY_BOOK) if rebuy
         else os.getenv("YOUNG_GUARD_BOOK_PATH", DEFAULT_GUARD_BOOK) if guard
         else os.getenv("YOUNG_TRAIL_BOOK_PATH", DEFAULT_TRAIL_BOOK))
-    book = (YoungComboCapitalBook if combo else YoungDipCapitalBook if dip else YoungStepCapitalBook if step
+    book = (YoungAgedCapitalBook if aged else YoungComboCapitalBook if combo else YoungDipCapitalBook if dip else YoungStepCapitalBook if step
             else YoungRebuyCapitalBook if rebuy else YoungGuardCapitalBook if guard
             else YoungTrailCapitalBook)(book_path)
     book.initialize(40)  # four $10 positions, as young-big-v1
@@ -251,7 +286,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
     policy = (young_big_policy() if combo else young_step_policy() if step
               else young_guard_policy() if guard else young_trail_policy())
-    max_age = young_big_max_token_age_minutes()
+    min_age, max_age, max_rise = entry_window(args.variant)
     order_usd = paper_order_usd()
     jupiter = JupiterQuotes()
     venue_lookup = VenueLookup() if lookups_enabled() else None
@@ -262,6 +297,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     max_change = young_dip_max_prior_change_pct() if dip else None
     watcher = (RebuyWatcher(RebuyConfig.from_env(),
                             os.getenv("YOUNG_REBUY_WATCH_PATH", DEFAULT_WATCH_PATH)) if rebuy
+               else RebuyWatcher(RebuyConfig.combo_from_env(),
+                                 os.getenv("YOUNG_AGED_WATCH_PATH", DEFAULT_AGED_WATCH_PATH)) if aged
                else RebuyWatcher(RebuyConfig.combo_from_env(),
                                  os.getenv("YOUNG_COMBO_WATCH_PATH", DEFAULT_COMBO_WATCH_PATH)) if combo
                else None)
@@ -280,9 +317,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         f"take +{policy.early_take_pct:g}%, ratchet {policy.ratchet_trail_pct:g} points behind "
         f"the peak once +{policy.ratchet_arm_pct:g}%")
     LOGGER.warning(
-        "%s (paper only): %s on tokens under %g min, stop -%g%%, hold %gs, %s%s, "
-        "%d open positions max",
-        agent_id, ", ".join(decisions), max_age, policy.stop_loss_pct,
+        "%s (paper only): %s on tokens %g to %g min old, skip if up more than %g%% in the last "
+        "minute, stop -%g%%, hold %gs, %s%s, %d open positions max",
+        agent_id, ", ".join(decisions), min_age, max_age, max_rise, policy.stop_loss_pct,
         policy.max_hold_seconds, exit_text,
         f", dip entry (last minute <= {max_change:g}%)" if max_change is not None else "",
         max_open)
@@ -300,7 +337,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 decisions=decisions, max_open_positions=max_open,
                 agent_id=agent_id, order_usd=order_usd,
                 max_daily_loss_usd=paper_daily_loss_usd(order_usd),
-                min_token_age_minutes=0.0, max_token_age_minutes=max_age,
+                min_token_age_minutes=min_age, max_token_age_minutes=max_age,
                 rug_block_hours=paper_rug_block_hours(),
                 rug_loss_pct=paper_rug_loss_pct(),
                 young_buy_minutes=paper_young_buy_minutes(),
@@ -312,7 +349,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                     "YOUNG_BIG_MAX_ENTRY_DEVIATION_PCT", 25.0),
                 prior_rise_check=lambda mint: change_over_last_minute(
                     FAST_PRICES_DB, mint, time.time()),
-                max_prior_rise_pct=_env_float("YOUNG_BIG_MAX_PRIOR_RISE_PCT", 5.0),
+                max_prior_rise_pct=max_rise,
                 max_prior_change_pct=max_change,
                 volatility_check=lambda mint: recent_volatility(
                     FAST_PRICES_DB, mint, time.time()),

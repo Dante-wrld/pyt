@@ -69,6 +69,7 @@ launch_guard_agent_capital_archived_*.json
 launch_guard_position_quotes.json
 launch_guard_young_rebuy_watches.json
 launch_guard_young_combo_watches.json
+launch_guard_young_aged_watches.json
 .book_backups/
 .corrupted_db_backup/
 .away_log.md

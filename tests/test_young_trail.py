@@ -422,3 +422,39 @@ def test_the_step_and_guard_policies_enable_it_by_default_and_env_turns_it_off(m
     assert not young_big_policy().ladder_after_recovery and not young_trail_policy().ladder_after_recovery
     monkeypatch.setenv("YOUNG_LADDER_AFTER_RECOVERY", "0")
     assert not young_step_policy().ladder_after_recovery and not young_guard_policy().ladder_after_recovery
+
+
+def test_the_merged_books_skip_a_token_up_more_than_2_percent_in_the_last_minute(monkeypatch):
+    from solana_launch_guard.young_trail_shadow import entry_window
+
+    monkeypatch.setenv("YOUNG_BIG_MAX_TOKEN_AGE_MINUTES", "12")
+    assert entry_window("combo") == (0.0, 12.0, 2.0)
+    assert entry_window("step") == (0.0, 12.0, 5.0)            # the other variants keep +5%
+    assert entry_window("trail") == (0.0, 12.0, 5.0)
+    monkeypatch.setenv("YOUNG_COMBO_MAX_PRIOR_RISE_PCT", "3")
+    assert entry_window("combo")[2] == 3.0
+
+
+def test_the_aged_book_buys_9_to_30_minute_old_tokens(monkeypatch):
+    from solana_launch_guard.young_trail_shadow import entry_window
+
+    monkeypatch.setenv("YOUNG_BIG_MAX_TOKEN_AGE_MINUTES", "12")
+    assert entry_window("aged") == (9.0, 30.0, 2.0)
+    monkeypatch.setenv("YOUNG_AGED_MIN_TOKEN_AGE_MINUTES", "40")
+    with pytest.raises(ValueError):
+        entry_window("aged")
+
+
+def test_the_aged_book_is_its_own_agent_with_its_own_watch_file(tmp_path, monkeypatch):
+    import json
+
+    from solana_launch_guard import young_trail_shadow as shadow
+
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text(json.dumps({"generated_at": time.time(), "candidates": []}))
+    monkeypatch.setenv("RECOMMENDATION_SNAPSHOT_PATH", str(snapshot))
+    monkeypatch.setenv("YOUNG_AGED_WATCH_PATH", str(tmp_path / "aged_watches.json"))
+    monkeypatch.setenv("ENTRY_VENUE_LOOKUP", "0")
+    monkeypatch.setattr("solana_launch_guard.eval_cli._load_dotenv", lambda: None)
+    shadow.main(["--variant", "aged", "--once", "--book", str(tmp_path / "aged.json")])
+    assert shadow.AGED_AGENT_ID in json.loads((tmp_path / "aged.json").read_text())["agents"]
