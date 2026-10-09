@@ -43,8 +43,9 @@ LOGGER = logging.getLogger("solana_launch_guard.older_tokens")
 DEFAULT_DB = "launch_guard_older_ticks.db"
 LIST_URL = "https://lite-api.jup.ag/tokens/v2/{path}?limit=100"
 LISTS = ("toptraded/1h", "toptraded/24h", "toptrending/1h", "toporganicscore/1h")
-STABLE_OR_WRAPPED = {
-    "So11111111111111111111111111111111111111112",    # wrapped SOL
+# SOL itself is kept: it is the most established token there is. Dollar stablecoins that
+# the peg filter might miss (USDC, USDT quote exactly $1) are named here.
+STABLES = {
     "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",   # USDC
     "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",   # USDT
 }
@@ -121,14 +122,14 @@ def select_older(
     lists: dict[str, list[dict[str, Any]]], now: float, *, min_age_hours: float, min_liquidity: float,
 ) -> dict[str, tuple[dict[str, Any], str]]:
     """mint -> (token, the lists it appeared in) for tokens old enough, liquid enough and not a
-    stablecoin or wrapped SOL (they do not move), first list wins the data, all names kept."""
+    stablecoin (they do not move), first list wins the data, all names kept."""
     chosen: dict[str, tuple[dict[str, Any], str]] = {}
     for name, tokens in lists.items():
         for token in tokens or []:
             mint = token.get("id")
             created = created_epoch(token)
             price = token.get("usdPrice")
-            if (not isinstance(mint, str) or mint in STABLE_OR_WRAPPED or created is None
+            if (not isinstance(mint, str) or mint in STABLES or created is None
                     or now - created < min_age_hours * 3600 or not price or float(price) <= 0
                     or float(token.get("liquidity") or 0) < min_liquidity or _pegged(token)):
                 continue

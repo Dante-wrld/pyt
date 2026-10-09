@@ -32,13 +32,14 @@ def test_created_epoch_reads_the_iso_timestamp():
 
 def test_the_universe_keeps_old_liquid_tokens_and_drops_the_rest():
     lists = {"toptraded/1h": [_token("OLD"), _token("YOUNG", age_hours=2), _token("THIN", liquidity=9_000),
-                              _token("SOL", **{"id": "So11111111111111111111111111111111111111112"}),
+                              _token("USDC", **{"id": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"}),
+                              _token("WSOL", **{"id": "So11111111111111111111111111111111111111112"}),
                               _token("NOPRICE", price=0),
                               _token("STABLE", price=0.9996, stats24h={"priceChange": 0.02}),
                               _token("MOVER", price=1.0, stats24h={"priceChange": 8.0}), {"id": "NOAGE", "usdPrice": 1, "liquidity": 1e6}],
              "toptrending/1h": [_token("OLD"), _token("OTHER")]}
     chosen = select_older(lists, NOW, min_age_hours=6, min_liquidity=50_000)
-    assert set(chosen) == {"OLD", "OTHER", "MOVER"}          # a $1 token that moves is kept, a flat one is a stablecoin
+    assert set(chosen) == {"OLD", "OTHER", "MOVER", "So11111111111111111111111111111111111111112"}          # a $1 token that moves is kept, a flat one is a stablecoin
     assert chosen["OLD"][1] == "toptraded/1h,toptrending/1h" and chosen["OTHER"][1] == "toptrending/1h"
 
 
