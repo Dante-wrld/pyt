@@ -26,6 +26,10 @@ Every fill pays 1.2% flat plus the price impact estimated from the pool
 (copy-lowliq's model). $10 a trade, 4 open at once. Prices come from the shared 5-second
 recorder first. It never trades real money.
 
+`--variant shadow` runs grad-shadow-v1: grad-take's rules with no cash or slot limit (every fitting
+graduation is taken, $10 each, bursts included) and the burst count logged on every entry, to be
+read by hour of day (scripts/grad_time_report.py). It replaced grad-solo-v1 on 2026-10-08 night.
+
 `--variant solo` runs grad-solo-v1: the same rules plus one, skip a graduation when another one
 that fits the profile graduated in the BURST_WINDOW_SECONDS (120) before it
 (GRAD_SOLO_MAX_PRIOR_FITS, default 0). Bursts lost in both the replay (first or isolated entries
@@ -92,11 +96,24 @@ class GradSoloCapitalBook(CapitalBook):
     )
 
 
+GRAD_SHADOW_AGENT_ID = "grad-shadow-v1"
+DEFAULT_GRAD_SHADOW_BOOK = "launch_guard_grad_shadow_capital.json"
+
+
+class GradShadowCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_SHADOW_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 # variant -> (agent id, capital book class, book path env, default book path)
 VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "take": (GRAD_TAKE_AGENT_ID, GradTakeCapitalBook, "GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK),
     "solo": (GRAD_SOLO_AGENT_ID, GradSoloCapitalBook, "GRAD_SOLO_BOOK_PATH", DEFAULT_GRAD_SOLO_BOOK),
+    "shadow": (GRAD_SHADOW_AGENT_ID, GradShadowCapitalBook, "GRAD_SHADOW_BOOK_PATH", DEFAULT_GRAD_SHADOW_BOOK),
 }
+SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
+SHADOW_MAX_OPEN = 60
 
 
 def grad_take_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
@@ -503,7 +520,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         description="grad-take-v1: paper-only buy of high-start tokens just after graduation "
         "with a +5%% take and -5%% stop (never trades real money)")
     parser.add_argument("--variant", choices=sorted(VARIANTS), default="take",
-                        help="take: grad-take-v1; solo: grad-solo-v1 (skips bursts)")
+                        help="take: grad-take-v1; solo: grad-solo-v1 (skips bursts); "
+                        "shadow: grad-shadow-v1 (no cash or slot limit, for time-of-day study)")
     parser.add_argument("--book", default=None)
     parser.add_argument("--interval", type=float, default=_env_float("GRAD_TAKE_INTERVAL_SECONDS", 5.0))
     parser.add_argument("--once", action="store_true")
@@ -512,7 +530,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     agent_id, book_class, book_env, default_book = VARIANTS[args.variant]
     book = book_class(args.book or os.getenv(book_env, default_book))
-    book.initialize(40)
+    book.initialize(SHADOW_CASH_USD if args.variant == "shadow" else 40)
     if args.status:
         payload = book.load() or {}
         print(json.dumps({**book.performance(agent_id), "open": payload.get("agents", {}).get(
@@ -520,10 +538,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
     max_prior_fits = (int(_env_float("GRAD_SOLO_MAX_PRIOR_FITS", 0))
                       if args.variant == "solo" else None)
-    tag = "GRAD-SOLO" if args.variant == "solo" else "GRAD-TAKE"
+    tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
     order_usd = _env_float("GRAD_TAKE_ORDER_USD", 10.0)
-    max_open = int(_env_float("GRAD_TAKE_MAX_OPEN_POSITIONS", 4))
+    max_open = (int(_env_float("GRAD_SHADOW_MAX_OPEN_POSITIONS", SHADOW_MAX_OPEN)) if args.variant == "shadow"
+                else int(_env_float("GRAD_TAKE_MAX_OPEN_POSITIONS", 4)))
     cost_pct = _env_float("GRAD_TAKE_COST_PCT", 1.2)
     delay = _env_float("GRAD_TAKE_ENTRY_DELAY_SECONDS", 30.0)
     window = _env_float("GRAD_TAKE_ENTRY_WINDOW_SECONDS", 90.0)

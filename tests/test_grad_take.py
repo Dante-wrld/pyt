@@ -263,3 +263,34 @@ def test_the_snapshot_lands_in_the_entry_line(tmp_path):
                                  fit_before=0, fast_db=tmp_path / "none.db", now=GRAD + 30,
                                  snapshot={"holder_count": 21, "top_holders_pct": 58.8})
     assert line["holder_count"] == 21 and line["top_holders_pct"] == 58.8
+
+
+def test_the_shadow_takes_every_fitting_graduation_with_no_slot_limit(tmp_path):
+    from solana_launch_guard.grad_take_shadow import (
+        GRAD_SHADOW_AGENT_ID,
+        SHADOW_CASH_USD,
+        SHADOW_MAX_OPEN,
+        VARIANTS,
+        GradShadowCapitalBook,
+    )
+
+    assert VARIANTS["shadow"][0] == GRAD_SHADOW_AGENT_ID
+    book = GradShadowCapitalBook(tmp_path / "shadow.json")
+    book.initialize(SHADOW_CASH_USD)
+
+    class Many:
+        def info(self, mint):
+            return {"created_at": GRAD - 5, "creator_sol": 85.0, "creator": "C", "creator_launches": 1}
+
+    bought = 0
+    for i in range(12):                                          # twelve graduations at once, all bursts
+        mint = f"S{i:02d}" + "x" * 41
+        outcome, _ = try_entry(
+            book, mint, GRAD, index=Many(), prices={mint: 1.0},
+            liquidity_of=lambda m: {"liquidity_usd": 52_000.0, "symbol": "SSS"}, skip_log=None, now=NOW,
+            order_usd=10.0, max_open=SHADOW_MAX_OPEN, min_liquidity_usd=20_000.0, max_graduation_age_s=60.0,
+            min_creator_sol=10.0, max_creator_launches=1, final=False, agent_id=GRAD_SHADOW_AGENT_ID,
+            prior_fits=11, max_prior_fits=None)
+        bought += outcome == "bought"
+    assert bought == 12
+    assert len(book.load()["agents"][GRAD_SHADOW_AGENT_ID]["positions"]) == 12

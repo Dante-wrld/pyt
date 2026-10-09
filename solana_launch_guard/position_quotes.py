@@ -47,6 +47,7 @@ BOOKS = (
     ("COPY_LOWLIQ_BOOK_PATH", "launch_guard_copy_lowliq_capital.json"),
     ("GRAD_TAKE_BOOK_PATH", "launch_guard_grad_take_capital.json"),
     ("GRAD_SOLO_BOOK_PATH", "launch_guard_grad_solo_capital.json"),
+    ("GRAD_SHADOW_BOOK_PATH", "launch_guard_grad_shadow_capital.json"),
     ("AGENT_CAPITAL_PATH", "launch_guard_agent_capital.json"),
     ("SWING_BOOK_PATH", "launch_guard_swing_capital.json"),
 )
