@@ -355,6 +355,11 @@ class ShadowRecoveryPolicy:
     # runner keeps climbing the ladder.
     step_ratchet_pct: float = 0.0
     step_giveback_pct: float = 0.0
+    # With step_floor_from_stop on, the floor under each level is the level's price less the
+    # entry stop's own distance in dollars (entry x stop_loss_pct: $1 on a $10 entry at -10%),
+    # so always above the entry stop; step_giveback_pct is then unused. The stop's dollar risk
+    # travels up the ladder, so reaching a level only ever moves the floor up.
+    step_floor_from_stop: bool = False
     # Wobble guard (step ladder only): with step_confirm_readings above 1 a price
     # under the floor must stay there for that many polls in a row before the exit
     # (the caller counts them, assess_exit reports step_breach); a price more than
@@ -690,8 +695,13 @@ def assess_exit(
             and peak / entry >= 1 + policy.step_ratchet_pct / 100):
         step_level = math.floor(
             math.log(peak / entry) / math.log(1 + policy.step_ratchet_pct / 100) + 1e-12)
-        step_floor = (entry * (1 + policy.step_ratchet_pct / 100) ** step_level
-                      * (1 - policy.step_giveback_pct / 100))
+        if policy.step_floor_from_stop:
+            # level >= entry x (1 + step), so this is always above the entry stop itself
+            step_floor = (entry * (1 + policy.step_ratchet_pct / 100) ** step_level
+                          - entry * policy.stop_loss_pct / 100)
+        else:
+            step_floor = (entry * (1 + policy.step_ratchet_pct / 100) ** step_level
+                          * (1 - policy.step_giveback_pct / 100))
         step_under = price <= step_floor
         step_deep = price <= step_floor * (1 - policy.step_deep_gap_pct / 100)
         step_exit = step_under and (policy.step_confirm_readings <= 1 or step_deep)
@@ -717,10 +727,12 @@ def assess_exit(
     elif step_exit:
         base = entry * (1 + policy.step_ratchet_pct / 100) ** step_level
         state = "EXIT"
+        floor_label = (f"{policy.stop_loss_pct:g}%-of-entry stop-distance floor"
+                       if policy.step_floor_from_stop else f"{policy.step_giveback_pct:g}% floor")
         reasons.append(
             f"step ladder: peak {peak_gain:+.2f}% earned level {step_level} "
             f"({(base / entry - 1) * 100:+.1f}%); now {gain:+.2f}% is under its "
-            f"{policy.step_giveback_pct:g}% floor ({(step_floor / entry - 1) * 100:+.1f}%)"
+            f"{floor_label} ({(step_floor / entry - 1) * 100:+.1f}%)"
         )
     elif trail_exit:
         state = "EXIT"

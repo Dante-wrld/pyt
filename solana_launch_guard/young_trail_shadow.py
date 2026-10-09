@@ -128,10 +128,14 @@ def young_step_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecover
         raise ValueError(
             "YOUNG_STEP_CONFIRM_READINGS must be at least 1 and YOUNG_STEP_DEEP_GAP_PCT "
             "must not be negative")
+    # YOUNG_STEP_FLOOR_FROM_STOP=1: the floor under each level is the level less the entry
+    # stop's own dollar distance (see ShadowRecoveryPolicy.step_floor_from_stop); the giveback
+    # setting is then unused.
     return dataclasses.replace(
         young_big_policy(base), early_take_pct=0.0, max_hold_seconds=hold,
         stagnation_window_seconds=max(hold * 2, 1800.0),
         step_ratchet_pct=step, step_giveback_pct=giveback,
+        step_floor_from_stop=_env_float("YOUNG_STEP_FLOOR_FROM_STOP", 0.0) > 0,
         step_confirm_readings=confirm, step_deep_gap_pct=deep)
 
 

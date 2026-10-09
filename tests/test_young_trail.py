@@ -358,3 +358,36 @@ def test_a_wick_under_the_initial_stop_that_recovers_is_not_sold(tmp_path):
 def test_a_real_dump_under_the_initial_stop_sells_on_the_first_poll(tmp_path):
     book = _open_guard_position(tmp_path)
     assert any("fill" in e for e in _guard_cycle(book, 0.80)["exits"])
+
+
+def _stop_floor(price, *, peak, stop=10.0, confirm=1):
+    policy = dataclasses.replace(young_step_policy(), step_floor_from_stop=True,
+                                 stop_loss_pct=stop, step_confirm_readings=confirm)
+    return _exit(price, 60, peak=peak, policy=policy)
+
+
+def test_the_stop_distance_floor_sits_one_stop_under_each_checkpoint():
+    # entry 1.00, stop -10% = 0.10 of risk. Level 1 = 1.07 -> floor 0.97; level 2 = 1.1449 -> 1.0449
+    assert _stop_floor(0.98, peak=1.075)["state"] != "EXIT"
+    review = _stop_floor(0.96, peak=1.075)
+    assert review["state"] == "EXIT" and "stop-distance floor" in " ".join(review["reasons"])
+    assert _stop_floor(1.05, peak=1.15)["state"] != "EXIT"
+    assert _stop_floor(1.04, peak=1.15)["state"] == "EXIT"
+    # level 3 = 1.225 -> floor 1.125: the floor only ever moves up as levels are reached
+    assert _stop_floor(1.13, peak=1.23)["state"] != "EXIT"
+    assert _stop_floor(1.12, peak=1.23)["state"] == "EXIT"
+
+
+def test_the_stop_distance_follows_the_stop_setting():
+    # a -5% stop: level 1 floor = 1.07 - 0.05 = 1.02
+    assert _stop_floor(1.03, peak=1.075, stop=5.0)["state"] != "EXIT"
+    assert _stop_floor(1.01, peak=1.075, stop=5.0)["state"] == "EXIT"
+    # a -20% stop: level 1 floor = 0.87, still above the entry stop (0.80)
+    assert _stop_floor(0.88, peak=1.075, stop=20.0)["state"] != "EXIT"
+    assert _stop_floor(0.86, peak=1.075, stop=20.0)["state"] == "EXIT"
+
+
+def test_the_option_is_off_by_default_and_set_by_env(monkeypatch):
+    assert young_step_policy().step_floor_from_stop is False
+    monkeypatch.setenv("YOUNG_STEP_FLOOR_FROM_STOP", "1")
+    assert young_step_policy().step_floor_from_stop is True
