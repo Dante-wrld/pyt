@@ -326,7 +326,9 @@ def main(argv: Sequence[str] | None = None) -> None:
             for review in result["exits"]:
                 if "fill" in review:
                     record_exit(exit_context_path(), agent_id, review)
-                    if watcher is not None:
+                    # only a full sale starts a watch: a partial one (the 2x / 3x stake recovery)
+                    # leaves the position open
+                    if watcher is not None and review["fill"].get("position_closed", True):
                         fill = review["fill"]
                         entry_price = float(fill.get("entry_price") or 0)
                         try:

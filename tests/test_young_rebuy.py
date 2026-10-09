@@ -280,3 +280,47 @@ def test_the_combo_loop_takes_profit_watches_and_rebuys(tmp_path, monkeypatch):
     held = positions()
     assert mint in held and held[mint]["decision"] == REBUY_DECISION
     assert held[mint]["entry_price"] == pytest.approx(1.11)
+
+
+def test_a_partial_sale_never_starts_a_watch(tmp_path, monkeypatch):
+    """The 2x stake recovery sells part of a position; the rest is still held, so it must not be
+    watched for a re-buy."""
+    import json
+    import time
+
+    from solana_launch_guard import wide_shadow, young_trail_shadow as shadow
+    from solana_launch_guard.young_trail_shadow import COMBO_AGENT_ID, YoungComboCapitalBook
+
+    mint = "P" * 44
+    book_path = tmp_path / "partial.json"
+    book = YoungComboCapitalBook(book_path)
+    book.initialize(40)
+    book.reserve_shadow_buy(agent_id=COMBO_AGENT_ID, mint=mint, symbol="PPP", amount_usd=10.0,
+                            entry_price=1.0, price_currency="USD", max_order_usd=10.0)
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text(json.dumps({"generated_at": time.time(), "candidates": []}))
+    monkeypatch.setenv("RECOMMENDATION_SNAPSHOT_PATH", str(snapshot))
+    monkeypatch.setenv("YOUNG_COMBO_WATCH_PATH", str(tmp_path / "w.json"))
+    monkeypatch.setenv("ENTRY_VENUE_LOOKUP", "0")
+    monkeypatch.setenv("YOUNG_BIG_TAKE_PCT", "500")          # no take, so 2x reaches the stake recovery
+    monkeypatch.setenv("YOUNG_COMBO_REBUY_MAX_PEAK_PCT", "1000")
+    monkeypatch.setattr("solana_launch_guard.eval_cli._load_dotenv", lambda: None)
+    wide_shadow._STEP_BREACHES.clear()
+
+    class FakeJupiter:
+        def __init__(self):
+            self.board_rows = {}
+
+        async def quotes(self, mints):
+            return {m: {"price": 2.2, "price_currency": "USD"} for m in mints}
+
+        async def entry_price(self, mint):
+            return None
+
+    monkeypatch.setattr(shadow, "JupiterQuotes", FakeJupiter)
+    monkeypatch.setattr(shadow, "jupiter_prices", lambda mints: {m: 2.2 for m in mints})
+    shadow.main(["--variant", "combo", "--once", "--book", str(book_path)])
+    account = json.loads(book_path.read_text())["agents"][COMBO_AGENT_ID]
+    assert mint in account["positions"] and account["completed_trades"]      # part sold, part held
+    watches = json.loads((tmp_path / "w.json").read_text()) if (tmp_path / "w.json").exists() else {}
+    assert mint not in watches
