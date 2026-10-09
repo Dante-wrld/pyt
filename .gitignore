@@ -70,6 +70,8 @@ launch_guard_position_quotes.json
 launch_guard_young_rebuy_watches.json
 launch_guard_young_combo_watches.json
 launch_guard_young_aged_watches.json
+launch_guard_old_swing_meta.json
+launch_guard_older_ticks.db*
 .book_backups/
 .corrupted_db_backup/
 .away_log.md
