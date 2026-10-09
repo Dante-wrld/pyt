@@ -136,6 +136,7 @@ def young_step_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecover
         stagnation_window_seconds=max(hold * 2, 1800.0),
         step_ratchet_pct=step, step_giveback_pct=giveback,
         step_floor_from_stop=_env_float("YOUNG_STEP_FLOOR_FROM_STOP", 0.0) > 0,
+        ladder_after_recovery=_env_float("YOUNG_LADDER_AFTER_RECOVERY", 1.0) > 0,
         step_confirm_readings=confirm, step_deep_gap_pct=deep)
 
 
@@ -171,7 +172,8 @@ def young_guard_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecove
     return dataclasses.replace(
         young_big_policy(base), early_take_pct=0.0, max_hold_seconds=hold,
         stagnation_window_seconds=max(hold * 2, 1800.0),
-        peak_trail_pts=trail, step_confirm_readings=confirm, step_deep_gap_pct=deep)
+        peak_trail_pts=trail, step_confirm_readings=confirm, step_deep_gap_pct=deep,
+        ladder_after_recovery=_env_float("YOUNG_LADDER_AFTER_RECOVERY", 1.0) > 0)
 
 
 def young_trail_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:

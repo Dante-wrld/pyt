@@ -391,3 +391,34 @@ def test_the_option_is_off_by_default_and_set_by_env(monkeypatch):
     assert young_step_policy().step_floor_from_stop is False
     monkeypatch.setenv("YOUNG_STEP_FLOOR_FROM_STOP", "1")
     assert young_step_policy().step_floor_from_stop is True
+
+
+def _recovered(price, *, peak, policy):
+    now = time.time()
+    pos = position(opened_at=now - 120, highest_price_since_entry=peak, principal_recovered=True)
+    return assess_exit(pos, {"price": price, "liquidity_usd": 50000, "price_change_m5_pct": 1},
+                       policy, now=now)
+
+
+def test_the_ladder_keeps_protecting_after_the_stake_is_recovered():
+    # peak 2.4x: level 12 of a 7% ladder; with the stop-distance floor the floor is ~2.2, far under 2.4
+    on = dataclasses.replace(young_step_policy(), step_floor_from_stop=True, step_confirm_readings=1,
+                             ladder_after_recovery=True)
+    off = dataclasses.replace(on, ladder_after_recovery=False)
+    assert _recovered(1.0, peak=2.4, policy=on)["state"] == "EXIT"          # the remainder is sold on the way down
+    assert _recovered(1.0, peak=2.4, policy=off)["state"] != "EXIT"         # the old behaviour: no floor at all
+    assert _recovered(2.35, peak=2.4, policy=on)["state"] != "EXIT"         # still above its floor
+
+
+def test_the_peak_trail_also_keeps_running_after_recovery():
+    on = dataclasses.replace(young_guard_policy(), step_confirm_readings=1, ladder_after_recovery=True)
+    off = dataclasses.replace(on, ladder_after_recovery=False)
+    assert _recovered(1.5, peak=2.4, policy=on)["state"] == "EXIT"          # 10 points under the 2.4 peak is 2.3
+    assert _recovered(1.5, peak=2.4, policy=off)["state"] != "EXIT"
+
+
+def test_the_step_and_guard_policies_enable_it_by_default_and_env_turns_it_off(monkeypatch):
+    assert young_step_policy().ladder_after_recovery and young_guard_policy().ladder_after_recovery
+    assert not young_big_policy().ladder_after_recovery and not young_trail_policy().ladder_after_recovery
+    monkeypatch.setenv("YOUNG_LADDER_AFTER_RECOVERY", "0")
+    assert not young_step_policy().ladder_after_recovery and not young_guard_policy().ladder_after_recovery

@@ -360,6 +360,11 @@ class ShadowRecoveryPolicy:
     # so always above the entry stop; step_giveback_pct is then unused. The stop's dollar risk
     # travels up the ladder, so reaching a level only ever moves the floor up.
     step_floor_from_stop: bool = False
+    # Keep the step ladder and the peak trail running after the stake has been recovered (the
+    # shared 2x / 3x partial sells). Off, they switched themselves off with the first partial
+    # sale, so the rest of a big winner had no floor at all: FVNccdHg sold parts at +111% and
+    # +220% and the remainder rode to a -96.7% liquidity collapse (2026-10-08).
+    ladder_after_recovery: bool = False
     # Wobble guard (step ladder only): with step_confirm_readings above 1 a price
     # under the floor must stay there for that many polls in a row before the exit
     # (the caller counts them, assess_exit reports step_breach); a price more than
@@ -691,7 +696,8 @@ def assess_exit(
     step_floor = 0.0
     step_under = False
     step_exit = False
-    if (policy.step_ratchet_pct > 0 and not principal_recovered and peak > entry
+    ladder_on = policy.ladder_after_recovery or not principal_recovered
+    if (policy.step_ratchet_pct > 0 and ladder_on and peak > entry
             and peak / entry >= 1 + policy.step_ratchet_pct / 100):
         step_level = math.floor(
             math.log(peak / entry) / math.log(1 + policy.step_ratchet_pct / 100) + 1e-12)
@@ -708,7 +714,7 @@ def assess_exit(
     trail_floor = 0.0
     trail_under = False
     trail_exit = False
-    if policy.peak_trail_pts > 0 and not principal_recovered:
+    if policy.peak_trail_pts > 0 and ladder_on:
         trail_floor = max(entry * (1 - policy.stop_loss_pct / 100),
                           peak - entry * policy.peak_trail_pts / 100)
         trail_under = price <= trail_floor
