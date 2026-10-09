@@ -457,6 +457,20 @@ def token_snapshot(mint: str, *, fetch: Callable[[str], Any] | None = None) -> d
     }
 
 
+def early_fields(early: dict[str, Any] | None, now_snapshot: dict[str, Any]) -> dict[str, Any]:
+    """The snapshot taken GRAD_EARLY_SNAPSHOT_SECONDS after graduation, next to the one at the buy:
+    the holders and the trading then (early_*) and what changed in between."""
+    if not early:
+        return {}
+    out: dict[str, Any] = {"early_seconds": early.get("_at_offset")}
+    for key in ("holder_count", "traders_5m", "buys_5m", "sells_5m", "net_buyers_5m", "top_holders_pct"):
+        out[f"early_{key}"] = early.get(key)
+        before, after = early.get(key), now_snapshot.get(key)
+        if isinstance(before, (int, float)) and isinstance(after, (int, float)):
+            out[f"{key}_change"] = round(after - before, 1)
+    return out
+
+
 def record_graduate_entry(path: str | Path, detail: dict[str, Any], *, graduated_at: float,
                           fit_before: int, fast_db: str | Path = FAST_PRICES_DB,
                           now: float | None = None,
@@ -564,6 +578,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         f"{BURST_WINDOW_SECONDS:g} s")
     LOGGER.warning("grad-take: loaded %d creates", index.refresh())
     decided: set[str] = set()
+    early_snaps: dict[str, dict[str, Any]] = {}
+    early_after = _env_float("GRAD_EARLY_SNAPSHOT_SECONDS", 10.0)
     fits = FitGraduations()
     while True:
         try:
@@ -580,6 +596,20 @@ def main(argv: Sequence[str] | None = None) -> None:
                 record_exit(exit_context_path(), agent_id, review)
                 LOGGER.info("%s SELL %s %s %s", tag, review["mint"][:8], review["state"],
                             review["reasons"][-1])
+            # an early look (holders and trading) at about +10 s on the graduations that fit the profile,
+            # so each entry can log how they moved between then and the buy
+            for at, mint in read_graduations(grad_path, now, delay):
+                if (mint in early_snaps or not early_after <= now - at < delay
+                        or entry_block_reason(index.info(mint), at, max_graduation_age_s=max_grad_age,
+                                              min_creator_sol=min_creator_sol,
+                                              max_creator_launches=max_launches) is not None):
+                    continue
+                snap = token_snapshot(mint)
+                if snap:
+                    snap["_at_offset"] = round(now - at, 1)
+                    early_snaps[mint] = snap
+            if len(early_snaps) > 2000:
+                early_snaps = dict(list(early_snaps.items())[-500:])
             for at, mint in due:
                 if entry_block_reason(index.info(mint), at, max_graduation_age_s=max_grad_age,
                                       min_creator_sol=min_creator_sol,
@@ -600,9 +630,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                                 "price %.3g, entry %.3g", tag, mint[:8], detail["seconds_after_graduation"],
                                 detail["creator_sol"] or 0, detail["liquidity"], detail["price"],
                                 detail["entry_price"])
+                    now_snap = token_snapshot(mint)
                     record_graduate_entry(context_path(), detail, graduated_at=at,
-                                          fit_before=fits.prior(mint, at), now=now,
-                                          agent_id=agent_id, snapshot=token_snapshot(mint))
+                                          fit_before=fits.prior(mint, at), now=now, agent_id=agent_id,
+                                          snapshot={**now_snap, **early_fields(early_snaps.get(mint), now_snap)})
                 elif not detail.get("quiet"):
                     LOGGER.info("%s skipped %s: %s", tag, mint[:8], detail["reason"])
             fits.prune(now)

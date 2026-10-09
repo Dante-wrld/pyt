@@ -294,3 +294,17 @@ def test_the_shadow_takes_every_fitting_graduation_with_no_slot_limit(tmp_path):
         bought += outcome == "bought"
     assert bought == 12
     assert len(book.load()["agents"][GRAD_SHADOW_AGENT_ID]["positions"]) == 12
+
+
+def test_the_early_snapshot_is_compared_with_the_one_at_the_buy():
+    from solana_launch_guard.grad_take_shadow import early_fields
+
+    early = {"holder_count": 20, "traders_5m": 10, "buys_5m": 12, "sells_5m": 2, "net_buyers_5m": 8,
+             "top_holders_pct": 90.0, "_at_offset": 10.4}
+    now = {"holder_count": 55, "traders_5m": 31, "buys_5m": 40, "sells_5m": 9, "net_buyers_5m": 22,
+           "top_holders_pct": 93.1}
+    out = early_fields(early, now)
+    assert out["early_holder_count"] == 20 and out["holder_count_change"] == 35 and out["early_seconds"] == 10.4
+    assert out["sells_5m_change"] == 7 and out["top_holders_pct_change"] == 3.1
+    assert early_fields(None, now) == {}
+    assert "holder_count_change" not in early_fields({"holder_count": None}, now)
