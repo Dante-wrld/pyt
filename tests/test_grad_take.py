@@ -308,3 +308,35 @@ def test_the_early_snapshot_is_compared_with_the_one_at_the_buy():
     assert out["sells_5m_change"] == 7 and out["top_holders_pct_change"] == 3.1
     assert early_fields(None, now) == {}
     assert "holder_count_change" not in early_fields({"holder_count": None}, now)
+
+
+def test_the_filter_variant_skips_tokens_with_few_sells_and_buys_the_rest(tmp_path):
+    from solana_launch_guard.grad_take_shadow import (
+        GRAD_FILTER_AGENT_ID,
+        SHADOW_CASH_USD,
+        VARIANTS,
+        GradFilterCapitalBook,
+    )
+
+    assert VARIANTS["filter"][0] == GRAD_FILTER_AGENT_ID
+    book = GradFilterCapitalBook(tmp_path / "filter.json")
+    book.initialize(SHADOW_CASH_USD)
+
+    class One:
+        def info(self, mint):
+            return {"created_at": GRAD - 5, "creator_sol": 85.0, "creator": "C", "creator_launches": 1}
+
+    def attempt(mint, snap, final=False):
+        return try_entry(
+            book, mint, GRAD, index=One(), prices={mint: 1.0},
+            liquidity_of=lambda m: {"liquidity_usd": 52_000.0, "symbol": "SSS"}, skip_log=None, now=NOW,
+            order_usd=10.0, max_open=60, min_liquidity_usd=20_000.0, max_graduation_age_s=60.0,
+            min_creator_sol=10.0, max_creator_launches=1, final=final, agent_id=GRAD_FILTER_AGENT_ID,
+            min_sells_5m=15, snapshot_of=lambda m: snap)
+
+    outcome, detail = attempt("F1" + "x" * 42, {"sells_5m": 8.0})
+    assert outcome == "skip" and "8 sells" in detail["reason"]
+    assert attempt("F2" + "x" * 42, {"sells_5m": 15.0})[0] == "bought"        # 15 is enough
+    assert attempt("F3" + "x" * 42, {})[0] == "wait"                           # no data yet: try again
+    assert attempt("F4" + "x" * 42, {}, final=True)[0] == "skip"               # never buys blind
+    assert list(book.load()["agents"][GRAD_FILTER_AGENT_ID]["positions"]) == ["F2" + "x" * 42]

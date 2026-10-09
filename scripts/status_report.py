@@ -29,16 +29,17 @@ BOOKS = [("momentum-take-v1", "launch_guard_momentum_take_capital.json", 10),
          ("grad-take-v1", "launch_guard_grad_take_capital.json", 10),
          ("grad-solo-v1", "launch_guard_grad_solo_capital.json", 10),
          ("grad-shadow-v1", "launch_guard_grad_shadow_capital.json", 10),
+         ("grad-filter-v1", "launch_guard_grad_filter_capital.json", 10),
          ]
 GUARD = dt.datetime(2026, 10, 4, 3, 7, 45, tzinfo=dt.timezone.utc).timestamp()
 alerts, topups = [], []
 
 procs = int(subprocess.run("pgrep -f 'solana_launch_guard|coin_tracker.py' | wc -l",
                            shell=True, capture_output=True, text=True).stdout.strip() or 0)
-if procs != 16:
-    alerts.append(f"{procs}/16 processes running")
+if procs != 17:
+    alerts.append(f"{procs}/17 processes running")
 tb = []
-for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "pool_ticks", "older_tokens",
+for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "grad_filter_shadow", "pool_ticks", "older_tokens",
              "fast_prices", "eval_tracker"):
     try:
         lines = open(f"{name}.log", errors="ignore").readlines()[-300:]

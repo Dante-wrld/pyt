@@ -106,12 +106,24 @@ class GradShadowCapitalBook(CapitalBook):
     )
 
 
+GRAD_FILTER_AGENT_ID = "grad-filter-v1"
+DEFAULT_GRAD_FILTER_BOOK = "launch_guard_grad_filter_capital.json"
+
+
+class GradFilterCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_FILTER_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 # variant -> (agent id, capital book class, book path env, default book path)
 VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "take": (GRAD_TAKE_AGENT_ID, GradTakeCapitalBook, "GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK),
     "solo": (GRAD_SOLO_AGENT_ID, GradSoloCapitalBook, "GRAD_SOLO_BOOK_PATH", DEFAULT_GRAD_SOLO_BOOK),
     "shadow": (GRAD_SHADOW_AGENT_ID, GradShadowCapitalBook, "GRAD_SHADOW_BOOK_PATH", DEFAULT_GRAD_SHADOW_BOOK),
+    "filter": (GRAD_FILTER_AGENT_ID, GradFilterCapitalBook, "GRAD_FILTER_BOOK_PATH", DEFAULT_GRAD_FILTER_BOOK),
 }
+UNLIMITED_VARIANTS = ("shadow", "filter")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -310,11 +322,14 @@ def try_entry(
     max_open: int, min_liquidity_usd: float, max_graduation_age_s: float,
     min_creator_sol: float, max_creator_launches: int, final: bool,
     agent_id: str = GRAD_TAKE_AGENT_ID, prior_fits: int = 0, max_prior_fits: int | None = None,
+    min_sells_5m: int | None = None, snapshot_of: Callable[[str], dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """Decide on one graduation. Returns ("bought" | "skip" | "wait", detail); "wait" means a
     price or the pool size is not known yet and the next cycle may try again (unless `final`).
     `prior_fits` is how many other fitting graduations came in the 2 minutes before this one;
-    with `max_prior_fits` set (grad-solo-v1: 0), more than that skips it."""
+    with `max_prior_fits` set (grad-solo-v1: 0), more than that skips it. With `min_sells_5m` set
+    (grad-filter-v1), a token with fewer sells in the last 5 minutes (Jupiter, via `snapshot_of`) is
+    skipped: the rugs of 2026-10-08/09 had a median 8 sells against 46 for the rest."""
     reason = entry_block_reason(
         index.info(mint), graduated_at, max_graduation_age_s=max_graduation_age_s,
         min_creator_sol=min_creator_sol, max_creator_launches=max_creator_launches)
@@ -344,6 +359,13 @@ def try_entry(
                      min_liquidity_usd)
         return "skip", {"reason": f"pool ${liquidity:,.0f} under the ${min_liquidity_usd:,.0f} floor",
                         "quiet": False}
+    if min_sells_5m is not None and snapshot_of is not None:
+        sells = (snapshot_of(mint) or {}).get("sells_5m")
+        if sells is None:
+            return ("skip", {"reason": "no trading data from Jupiter", "quiet": False}) if final else ("wait", None)
+        if sells < min_sells_5m:
+            return "skip", {"reason": f"only {sells:g} sells in the last 5 min (under {min_sells_5m})",
+                            "quiet": False}
     entry_price = price * (1 + impact_pct(order_usd, liquidity) / 100) if liquidity > 0 else price
     info = index.info(mint) or {}
     try:
@@ -535,7 +557,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         "with a +5%% take and -5%% stop (never trades real money)")
     parser.add_argument("--variant", choices=sorted(VARIANTS), default="take",
                         help="take: grad-take-v1; solo: grad-solo-v1 (skips bursts); "
-                        "shadow: grad-shadow-v1 (no cash or slot limit, for time-of-day study)")
+                        "shadow: grad-shadow-v1 (no cash or slot limit, for time-of-day study); "
+                        "filter: grad-filter-v1 (the shadow's rules, skipping tokens with few sells)")
     parser.add_argument("--book", default=None)
     parser.add_argument("--interval", type=float, default=_env_float("GRAD_TAKE_INTERVAL_SECONDS", 5.0))
     parser.add_argument("--once", action="store_true")
@@ -544,7 +567,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     agent_id, book_class, book_env, default_book = VARIANTS[args.variant]
     book = book_class(args.book or os.getenv(book_env, default_book))
-    book.initialize(SHADOW_CASH_USD if args.variant == "shadow" else 40)
+    book.initialize(SHADOW_CASH_USD if args.variant in UNLIMITED_VARIANTS else 40)
     if args.status:
         payload = book.load() or {}
         print(json.dumps({**book.performance(agent_id), "open": payload.get("agents", {}).get(
@@ -552,10 +575,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
     max_prior_fits = (int(_env_float("GRAD_SOLO_MAX_PRIOR_FITS", 0))
                       if args.variant == "solo" else None)
-    tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW"}.get(args.variant, "GRAD-TAKE")
+    min_sells_5m = int(_env_float("GRAD_FILTER_MIN_SELLS_5M", 15)) if args.variant == "filter" else None
+    tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
     order_usd = _env_float("GRAD_TAKE_ORDER_USD", 10.0)
-    max_open = (int(_env_float("GRAD_SHADOW_MAX_OPEN_POSITIONS", SHADOW_MAX_OPEN)) if args.variant == "shadow"
+    max_open = (int(_env_float("GRAD_SHADOW_MAX_OPEN_POSITIONS", SHADOW_MAX_OPEN)) if args.variant in UNLIMITED_VARIANTS
                 else int(_env_float("GRAD_TAKE_MAX_OPEN_POSITIONS", 4)))
     cost_pct = _env_float("GRAD_TAKE_COST_PCT", 1.2)
     delay = _env_float("GRAD_TAKE_ENTRY_DELAY_SECONDS", 30.0)
@@ -581,6 +605,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     early_snaps: dict[str, dict[str, Any]] = {}
     early_after = _env_float("GRAD_EARLY_SNAPSHOT_SECONDS", 10.0)
     fits = FitGraduations()
+    buy_snaps: dict[str, dict[str, Any]] = {}
+
+    def snapshot_at_buy(mint: str) -> dict[str, Any]:
+        """One Jupiter look per token at the buy, kept for the entry log (empty answers are retried)."""
+        if mint not in buy_snaps:
+            snap = token_snapshot(mint)
+            if not snap:
+                return {}
+            buy_snaps[mint] = snap
+        return buy_snaps[mint]
+
     while True:
         try:
             now = time.time()
@@ -621,7 +656,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                     skip_log=skip_log, now=now, order_usd=order_usd, max_open=max_open,
                     min_liquidity_usd=min_liquidity, max_graduation_age_s=max_grad_age,
                     min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final,
-                    agent_id=agent_id, prior_fits=fits.prior(mint, at), max_prior_fits=max_prior_fits)
+                    agent_id=agent_id, prior_fits=fits.prior(mint, at), max_prior_fits=max_prior_fits,
+                    min_sells_5m=min_sells_5m, snapshot_of=snapshot_at_buy)
                 if outcome == "wait":
                     continue
                 decided.add(mint)
@@ -630,13 +666,15 @@ def main(argv: Sequence[str] | None = None) -> None:
                                 "price %.3g, entry %.3g", tag, mint[:8], detail["seconds_after_graduation"],
                                 detail["creator_sol"] or 0, detail["liquidity"], detail["price"],
                                 detail["entry_price"])
-                    now_snap = token_snapshot(mint)
+                    now_snap = snapshot_at_buy(mint)
                     record_graduate_entry(context_path(), detail, graduated_at=at,
                                           fit_before=fits.prior(mint, at), now=now, agent_id=agent_id,
                                           snapshot={**now_snap, **early_fields(early_snaps.get(mint), now_snap)})
                 elif not detail.get("quiet"):
                     LOGGER.info("%s skipped %s: %s", tag, mint[:8], detail["reason"])
             fits.prune(now)
+            if len(buy_snaps) > 2000:
+                buy_snaps.clear()
             if len(decided) > 5000:
                 decided = {m for _, m in read_graduations(grad_path, now, 600)} & decided
         except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
