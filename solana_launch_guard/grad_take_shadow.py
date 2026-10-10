@@ -290,11 +290,42 @@ def read_graduations(path: str | Path, now: float, max_age_s: float) -> list[tup
     return sorted((at, mint) for mint, at in found.items())
 
 
+@dataclasses.dataclass(frozen=True)
+class TwoPeak:
+    """grad-filter-v1's two-peak exit. A first reading at +`take`..`band`% is sold at once, as
+    always. A reading that jumps past `band`% is held for `target`% (the policy's take) with a floor
+    that keeps `keep` of the peak gain (0.8: the 1:5 ratio of the -1% stop under the +5% take).
+    Replayed on 288 grad trades: +$19.57 against +$13.55, better in both halves; a trailing floor
+    before the take was reached only lost money."""
+    take: float = 5.0
+    band: float = 5.5
+    target: float = 8.0
+    keep: float = 0.8
+
+
+def two_peak_exit(held: dict[str, Any], rule: TwoPeak) -> str | None:
+    """The reason to sell now under the two-peak rule, or None (the plain policy still applies).
+    No state is stored: a held position whose peak is past the band was, by construction, rushed
+    (a first reading inside the band would have been sold)."""
+    entry = float(held["entry_price"])
+    price = float(held["current_price"])
+    high = max(float(held.get("highest_price_since_entry", entry)), price)
+    gain, peak = (price / entry - 1) * 100, (high / entry - 1) * 100
+    if peak <= rule.band and rule.take <= gain <= rule.band:
+        return f"two-peak take: {gain:+.2f}% is inside +{rule.take:g}..{rule.band:g}%"
+    if peak > rule.band and gain < rule.target and gain <= peak * rule.keep:
+        return (f"two-peak floor: rushed to {peak:+.2f}% (aiming for +{rule.target:g}%), now {gain:+.2f}% "
+                f"is under {rule.keep:.0%} of the peak")
+    return None
+
+
 def close_due_positions(book: CapitalBook, prices: dict[str, float], policy: ShadowRecoveryPolicy,
                         *, order_usd: float, cost_pct: float, now: float,
-                        agent_id: str = GRAD_TAKE_AGENT_ID) -> list[dict[str, Any]]:
+                        agent_id: str = GRAD_TAKE_AGENT_ID,
+                        two_peak: TwoPeak | None = None) -> list[dict[str, Any]]:
     """Mark every open position and sell those the take, stop or hold limit says to; the sale
-    pays the pool's impact again plus the flat cost."""
+    pays the pool's impact again plus the flat cost. With `two_peak`, the policy's take is the high
+    target and the rule sells earlier inside the band or on the peak floor."""
     sold = []
     account = (book.load() or {}).get("agents", {}).get(agent_id, {})
     for mint, held in list(account.get("positions", {}).items()):
@@ -304,6 +335,11 @@ def close_due_positions(book: CapitalBook, prices: dict[str, float], policy: Sha
         marked = book.mark_shadow_position(agent_id, mint, price)
         review = assess_exit(marked, {"price": price, "price_currency": "USD"}, policy, now=now)
         review["mint"] = mint
+        if two_peak is not None and review["state"] not in {"EXIT", "EMERGENCY_EXIT"}:
+            reason = two_peak_exit(marked, two_peak)
+            if reason:
+                review["state"] = "EXIT"
+                review["reasons"] = [*review.get("reasons", []), reason]
         if review["state"] in {"EXIT", "EMERGENCY_EXIT"}:
             liquidity = float(held.get("entry_liquidity_usd") or 0)
             review["entry_liquidity_usd"] = liquidity or None   # the exit log's pool at entry
@@ -601,6 +637,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     min_pool_ticks = int(_env_float("GRAD_FILTER_MIN_POOL_TICKS", 10)) if args.variant == "filter" else None
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
+    two_peak = None
+    if args.variant == "filter" and _env_float("GRAD_FILTER_TWO_PEAK", 1.0) > 0:
+        two_peak = TwoPeak(take=policy.early_take_pct, band=_env_float("GRAD_FILTER_BAND_PCT", 5.5),
+                           target=_env_float("GRAD_FILTER_TARGET_PCT", 8.0),
+                           keep=_env_float("GRAD_FILTER_KEEP_PEAK", 0.8))
+        if not two_peak.take <= two_peak.band < two_peak.target or not 0 < two_peak.keep < 1:
+            raise ValueError("GRAD_FILTER band/target must satisfy take <= band < target and keep be in (0, 1)")
+        policy = dataclasses.replace(policy, early_take_pct=two_peak.target)
     order_usd = _env_float("GRAD_TAKE_ORDER_USD", 10.0)
     max_open = (int(_env_float("GRAD_SHADOW_MAX_OPEN_POSITIONS", SHADOW_MAX_OPEN)) if args.variant in UNLIMITED_VARIANTS
                 else int(_env_float("GRAD_TAKE_MAX_OPEN_POSITIONS", 4)))
@@ -623,6 +667,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         "" if max_prior_fits is None else
         f"; skip when more than {max_prior_fits} other fitting graduation(s) came in the previous "
         f"{BURST_WINDOW_SECONDS:g} s")
+    if two_peak is not None:
+        LOGGER.warning("two-peak exit: sell at +%g..%g%%; past %g%% hold for +%g%% with a floor at %.0f%% of the peak",
+                       two_peak.take, two_peak.band, two_peak.band, two_peak.target, two_peak.keep * 100)
     LOGGER.warning("grad-take: loaded %d creates", index.refresh())
     decided: set[str] = set()
     early_snaps: dict[str, dict[str, Any]] = {}
@@ -650,7 +697,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             wanted = held + [m for _, m in due]
             prices = jupiter_prices(wanted) if wanted else {}
             for review in close_due_positions(book, prices, policy, order_usd=order_usd,
-                                              cost_pct=cost_pct, now=now, agent_id=agent_id):
+                                              cost_pct=cost_pct, now=now, agent_id=agent_id,
+                                              two_peak=two_peak):
                 record_exit(exit_context_path(), agent_id, review)
                 LOGGER.info("%s SELL %s %s %s", tag, review["mint"][:8], review["state"],
                             review["reasons"][-1])

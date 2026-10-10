@@ -361,3 +361,39 @@ def test_pool_tick_count_counts_the_window_and_is_none_when_the_recorder_is_stal
     os.utime(db, (now - 600, now - 600))
     assert pool_tick_count("M", now, db_path=db) is None                       # not written for 10 minutes
     assert pool_tick_count("M", now, db_path=tmp_path / "missing.db") is None
+
+
+def test_two_peak_sells_inside_the_band_and_holds_a_rush_for_the_target_with_a_peak_floor(tmp_path):
+    from solana_launch_guard.grad_take_shadow import TwoPeak, two_peak_exit
+
+    rule = TwoPeak()
+    held = lambda gain, peak: {"entry_price": 1.0, "current_price": 1 + gain / 100,                 # noqa: E731
+                               "highest_price_since_entry": 1 + peak / 100}
+    assert "two-peak take" in two_peak_exit(held(5.2, 5.2), rule)           # first reading inside 5-5.5
+    assert two_peak_exit(held(4.9, 4.9), rule) is None                       # not there yet
+    assert two_peak_exit(held(6.5, 6.5), rule) is None                       # rushed past the band: hold
+    assert two_peak_exit(held(6.0, 6.8), rule) is None                       # 6.0 is above 80% of 6.8 (5.44)
+    assert "two-peak floor" in two_peak_exit(held(5.4, 6.8), rule)           # fell under 80% of the peak
+    assert two_peak_exit(held(8.5, 8.9), rule) is None                       # the policy's 8% take handles it
+
+
+def test_two_peak_exit_runs_through_close_due_positions(tmp_path):
+    import dataclasses
+
+    from solana_launch_guard.grad_take_shadow import TwoPeak
+
+    rule = TwoPeak()
+    policy = dataclasses.replace(grad_take_policy(), early_take_pct=rule.target)
+    for name, prices, sells in (("band", [1.052], True), ("rush_hold", [1.065], False),
+                                ("rush_floor", [1.07, 1.054], True), ("rush_target", [1.065, 1.09], True)):
+        book = GradTakeCapitalBook(tmp_path / f"{name}.json")
+        book.initialize(40)
+        assert _enter(book, pool=1e9, min_liquidity_usd=0.0)[0] == "bought"
+        entry = book.load()["agents"][GRAD_TAKE_AGENT_ID]["positions"][MINT]["entry_price"]
+        sold = []
+        for factor in prices:
+            sold = close_due_positions(book, {MINT: entry * factor}, policy, order_usd=10.0, cost_pct=1.2,
+                                       now=NOW, two_peak=rule)
+        assert bool(sold) is sells, name
+        if sold and name == "rush_floor":
+            assert "two-peak floor" in sold[0]["reasons"][-1]
