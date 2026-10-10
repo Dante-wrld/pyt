@@ -34,7 +34,7 @@ BOOKS = [("momentum-take-v1", "launch_guard_momentum_take_capital.json", 10),
 GUARD = dt.datetime(2026, 10, 4, 3, 7, 45, tzinfo=dt.timezone.utc).timestamp()
 alerts, topups = [], []
 
-procs = int(subprocess.run("pgrep -f 'solana_launch_guard|coin_tracker.py' | wc -l",
+procs = int(subprocess.run("pgrep -f '[s]olana_launch_guard|[c]oin_tracker.py' | wc -l",
                            shell=True, capture_output=True, text=True).stdout.strip() or 0)
 if procs != 18:
     alerts.append(f"{procs}/18 processes running")
