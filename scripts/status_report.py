@@ -82,7 +82,9 @@ for name, path, per_buy in BOOKS:
     d = json.load(open(path))["agents"][name]
     all_trades = d.get("completed_trades", [])
     # a stale Jupiter price on a brand-new token booked +190% in seconds (2026-10-09, never real): left out
-    fake = [x for x in all_trades if x["return_pct"] > 100 and x.get("holding_seconds", 1e9) < 120]
+    # (grad books only: a +100% in seconds on a young pump such as FVNccdHg was a real move)
+    fake = [x for x in all_trades if name.startswith("grad-") and x["return_pct"] > 100
+            and x.get("holding_seconds", 1e9) < 120]
     t = [x for x in all_trades if x not in fake]
     ts = lambda x: dt.datetime.fromisoformat(x["closed_at"]).timestamp()
     since_guard = [x for x in t if ts(x) > GUARD]
