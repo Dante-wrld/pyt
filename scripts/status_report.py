@@ -94,13 +94,13 @@ for name, path, per_buy in BOOKS:
     if opn == 0 and cash < per_buy and name != "swing-v1":
         topups.append(f"{name} cash ${cash:.2f} below the ${per_buy} per-buy size with nothing open")
 
-print(f"STATUS {dt.datetime.now().strftime('%a %H:%M')} | procs {procs}/16 | feed disconnects since 15:39 restart {disc} | graduations logged {grad}")
+print(f"STATUS {dt.datetime.now().strftime('%a %H:%M')} | procs {procs}/17 | feed disconnects since 15:39 restart {disc} | graduations logged {grad}")
 print(f"coin_tracker ({stamp}): {split}")
 print("\n".join(rows))
 tot = split.split("total ")[-1] if split else "?"
 health = "OK" if not alerts else "ALERT"
-print(f"PUSH: {health} {dt.datetime.now().strftime('%H:%M')} total P&L {tot} | last 2h: {' '.join(push_books)} | {procs}/16 up | grad {grad}"[:195])
-print(f"LOG: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} | scheduled phone report | {health} procs {procs}/16 feed disconnects {disc} graduations {grad} | {split} | " + " ; ".join(r.split(' | ')[0] for r in rows))
+print(f"PUSH: {health} {dt.datetime.now().strftime('%H:%M')} total P&L {tot} | last 2h: {' '.join(push_books)} | {procs}/17 up | grad {grad}"[:195])
+print(f"LOG: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} | scheduled phone report | {health} procs {procs}/17 feed disconnects {disc} graduations {grad} | {split} | " + " ; ".join(r.split(' | ')[0] for r in rows))
 for a in alerts:
     print("ALERT:", a)
 for t_ in topups:
