@@ -458,3 +458,21 @@ def test_the_aged_book_is_its_own_agent_with_its_own_watch_file(tmp_path, monkey
     monkeypatch.setattr("solana_launch_guard.eval_cli._load_dotenv", lambda: None)
     shadow.main(["--variant", "aged", "--once", "--book", str(tmp_path / "aged.json")])
     assert shadow.AGED_AGENT_ID in json.loads((tmp_path / "aged.json").read_text())["agents"]
+
+
+def test_combo_has_its_own_stop_and_minimum_age(monkeypatch):
+    from solana_launch_guard.young_trail_shadow import combo_policy, entry_window
+
+    for key in ("YOUNG_COMBO_STOP_LOSS_PCT", "YOUNG_COMBO_MIN_TOKEN_AGE_MINUTES", "YOUNG_BIG_STOP_LOSS_PCT"):
+        monkeypatch.delenv(key, raising=False)
+    assert combo_policy().stop_loss_pct == 10.0 and entry_window("combo")[0] == 0.0     # defaults: young-big's
+    monkeypatch.setenv("YOUNG_COMBO_STOP_LOSS_PCT", "5")
+    monkeypatch.setenv("YOUNG_COMBO_MIN_TOKEN_AGE_MINUTES", "9")
+    monkeypatch.setenv("YOUNG_BIG_MAX_TOKEN_AGE_MINUTES", "12")
+    assert combo_policy().stop_loss_pct == 5.0 and combo_policy().early_take_pct == 15.0
+    assert entry_window("combo")[:2] == (9.0, 12.0)
+    assert entry_window("trail")[0] == 0.0                                                # others untouched
+    monkeypatch.setenv("YOUNG_COMBO_STOP_LOSS_PCT", "0")
+    import pytest
+    with pytest.raises(ValueError):
+        combo_policy()

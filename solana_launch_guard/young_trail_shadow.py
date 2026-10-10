@@ -211,6 +211,16 @@ def young_trail_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecove
         young_big_policy(base), ratchet_arm_pct=arm, ratchet_trail_pct=trail)
 
 
+def combo_policy() -> ShadowRecoveryPolicy:
+    """young-big's policy with the combo's own stop (YOUNG_COMBO_STOP_LOSS_PCT, default: young-big's).
+    young-big's 104 replayed trades did far better on a 3-5% stop than on 10% (fewer deep fills)."""
+    policy = young_big_policy()
+    stop = _env_float("YOUNG_COMBO_STOP_LOSS_PCT", policy.stop_loss_pct)
+    if not 0 < stop < 100:
+        raise ValueError("YOUNG_COMBO_STOP_LOSS_PCT must be between 0 and 100")
+    return dataclasses.replace(policy, stop_loss_pct=stop)
+
+
 def entry_window(variant: str) -> tuple[float, float, float]:
     """(minimum token age, maximum token age in minutes, maximum rise over the last minute in %)
     for a young variant. young-combo-v1 and young-aged-v1 skip a token up more than
@@ -223,6 +233,8 @@ def entry_window(variant: str) -> tuple[float, float, float]:
     if variant == "aged":
         low = _env_float("YOUNG_AGED_MIN_TOKEN_AGE_MINUTES", 9.0)
         high = _env_float("YOUNG_AGED_MAX_TOKEN_AGE_MINUTES", 30.0)
+    elif variant == "combo":
+        low, high = _env_float("YOUNG_COMBO_MIN_TOKEN_AGE_MINUTES", 0.0), young_big_max_token_age_minutes()
     else:
         low, high = 0.0, young_big_max_token_age_minutes()
     if low < 0 or high <= low or rise < 0:
@@ -284,7 +296,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         open_positions = payload.get("agents", {}).get(agent_id, {}).get("positions", {})
         print(json.dumps({**book.performance(agent_id), "open": open_positions}, indent=2))
         return
-    policy = (young_big_policy() if combo else young_step_policy() if step
+    policy = (combo_policy() if combo else young_step_policy() if step
               else young_guard_policy() if guard else young_trail_policy())
     min_age, max_age, max_rise = entry_window(args.variant)
     order_usd = paper_order_usd()
