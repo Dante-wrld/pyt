@@ -117,14 +117,25 @@ class GradFilterCapitalBook(CapitalBook):
     )
 
 
+GRAD_LATE_AGENT_ID = "grad-late-v1"
+DEFAULT_GRAD_LATE_BOOK = "launch_guard_grad_late_capital.json"
+
+
+class GradLateCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_LATE_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 # variant -> (agent id, capital book class, book path env, default book path)
 VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "take": (GRAD_TAKE_AGENT_ID, GradTakeCapitalBook, "GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK),
     "solo": (GRAD_SOLO_AGENT_ID, GradSoloCapitalBook, "GRAD_SOLO_BOOK_PATH", DEFAULT_GRAD_SOLO_BOOK),
     "shadow": (GRAD_SHADOW_AGENT_ID, GradShadowCapitalBook, "GRAD_SHADOW_BOOK_PATH", DEFAULT_GRAD_SHADOW_BOOK),
     "filter": (GRAD_FILTER_AGENT_ID, GradFilterCapitalBook, "GRAD_FILTER_BOOK_PATH", DEFAULT_GRAD_FILTER_BOOK),
+    "late": (GRAD_LATE_AGENT_ID, GradLateCapitalBook, "GRAD_LATE_BOOK_PATH", DEFAULT_GRAD_LATE_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -361,6 +372,7 @@ def try_entry(
     agent_id: str = GRAD_TAKE_AGENT_ID, prior_fits: int = 0, max_prior_fits: int | None = None,
     min_pool_ticks: int | None = None, pool_ticks_of: Callable[[str, float], int | None] | None = None,
     price_check: Callable[[str, float, float], str | None] | None = None,
+    ref_price_of: Callable[[str], float | None] | None = None, max_drop_since_ref_pct: float = 3.0,
 ) -> tuple[str, dict[str, Any] | None]:
     """Decide on one graduation. Returns ("bought" | "skip" | "wait", detail); "wait" means a
     price or the pool size is not known yet and the next cycle may try again (unless `final`).
@@ -386,6 +398,15 @@ def try_entry(
     price = prices.get(mint)
     if not price or price <= 0:
         return ("skip", {"reason": "no price", "quiet": False}) if final else ("wait", None)
+    if ref_price_of is not None:
+        # a late buy (grad-late-v1) skips a token already down since the normal entry time: most rugs have
+        # happened by then (replay of 467 paths: skip if under -3%)
+        ref = ref_price_of(mint)
+        if ref is None:
+            return ("skip", {"reason": "no price from the normal entry time", "quiet": False}) if final else ("wait", None)
+        if (price / ref - 1) * 100 < -max_drop_since_ref_pct:
+            return "skip", {"reason": f"already {(price / ref - 1) * 100:+.1f}% since the normal entry time",
+                            "quiet": False}
     if price_check is not None:
         disagreement = price_check(mint, price, now)
         if disagreement:
@@ -564,6 +585,21 @@ def price_disagreement(mint: str, price: float, now: float, *, max_pct: float,
     return None
 
 
+def price_near(fast_db: str | Path, mint: str, at: float, within: float = 8.0) -> float | None:
+    """The recorder's Jupiter price closest to `at` (within `within` seconds), or None."""
+    try:
+        connection = sqlite3.connect(f"file:{fast_db}?mode=ro", uri=True, timeout=5)
+        try:
+            row = connection.execute(
+                "SELECT price FROM jup_prices WHERE mint=? AND at BETWEEN ? AND ? ORDER BY ABS(at - ?) LIMIT 1",
+                (mint, at - within, at + within, at)).fetchone()
+        finally:
+            connection.close()
+    except (OSError, sqlite3.Error):
+        return None
+    return float(row[0]) if row and row[0] and row[0] > 0 else None
+
+
 def _ratio(part: Any, whole: Any) -> float | None:
     try:
         return round(float(part) / float(whole), 3) if whole and float(whole) > 0 else None
@@ -718,7 +754,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     max_prior_fits = (int(_env_float("GRAD_SOLO_MAX_PRIOR_FITS", 0))
                       if args.variant == "solo" else None)
     min_pool_ticks = int(_env_float("GRAD_FILTER_MIN_POOL_TICKS", 10)) if args.variant == "filter" else None
-    tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER"}.get(args.variant, "GRAD-TAKE")
+    tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
+           "late": "GRAD-LATE"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
     two_peak = None
     if args.variant == "filter" and _env_float("GRAD_FILTER_TWO_PEAK", 1.0) > 0:
@@ -734,6 +771,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     cost_pct = _env_float("GRAD_TAKE_COST_PCT", 1.2)
     delay = _env_float("GRAD_TAKE_ENTRY_DELAY_SECONDS", 30.0)
     window = _env_float("GRAD_TAKE_ENTRY_WINDOW_SECONDS", 90.0)
+    normal_delay = delay
+    if args.variant == "late":
+        delay = _env_float("GRAD_LATE_ENTRY_DELAY_SECONDS", 90.0)
+        window = _env_float("GRAD_LATE_ENTRY_WINDOW_SECONDS", 60.0)
     min_liquidity = _env_float("GRAD_TAKE_MIN_LIQUIDITY_USD", 20000.0)
     max_grad_age = _env_float("GRAD_TAKE_MAX_GRADUATION_AGE_SECONDS", 60.0)
     min_creator_sol = _env_float("GRAD_TAKE_MIN_CREATOR_BUY_SOL", 10.0)
@@ -831,7 +872,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                     min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final,
                     agent_id=agent_id, prior_fits=fits.prior(mint, at), max_prior_fits=max_prior_fits,
                     min_pool_ticks=min_pool_ticks, pool_ticks_of=pool_tick_count,
-                    price_check=price_check)
+                    price_check=price_check,
+                    ref_price_of=((lambda m, at=at: price_near(FAST_PRICES_DB, m, at + normal_delay))
+                                  if args.variant == "late" else None),
+                    max_drop_since_ref_pct=_env_float("GRAD_LATE_MAX_DROP_PCT", 3.0))
                 if outcome == "wait":
                     continue
                 decided.add(mint)

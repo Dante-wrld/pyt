@@ -456,3 +456,34 @@ def test_usd_per_sol_reference_is_the_median_ratio_and_none_without_enough_token
     value = g.usd_per_sol_reference(NOW, ticks_db=ticks, fast_db=fast)
     assert abs(value - 117.5) < 0.01                                                   # one stale outlier ignored
     g._REFERENCE[:] = [0.0, 0.0]
+
+
+def test_late_variant_skips_a_token_already_down_since_the_normal_entry_time(tmp_path):
+    from solana_launch_guard.grad_take_shadow import GRAD_LATE_AGENT_ID, VARIANTS, GradLateCapitalBook
+
+    assert VARIANTS["late"][0] == GRAD_LATE_AGENT_ID
+    book = GradLateCapitalBook(tmp_path / "late.json")
+    book.initialize(100_000)
+    kwargs = dict(agent_id=GRAD_LATE_AGENT_ID, max_open=60)
+    # the normal-entry price was 1.10, the token now 1.0: -9% since then
+    outcome, detail = _enter(book, ref_price_of=lambda m: 1.10, **kwargs)
+    assert outcome == "skip" and "since the normal entry time" in detail["reason"]
+    assert _enter(book, ref_price_of=lambda m: 1.02, **kwargs)[0] == "bought"          # -2% is fine
+    book2 = GradLateCapitalBook(tmp_path / "late2.json")
+    book2.initialize(100_000)
+    assert _enter(book2, ref_price_of=lambda m: None, final=False, **kwargs)[0] == "wait"
+    assert _enter(book2, ref_price_of=lambda m: None, final=True, **kwargs)[0] == "skip"
+
+
+def test_price_near_picks_the_closest_reading_within_range(tmp_path):
+    import sqlite3
+
+    from solana_launch_guard.grad_take_shadow import price_near
+
+    db = tmp_path / "f.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE jup_prices (at REAL, latency_ms REAL, mint TEXT, price REAL, block_id INTEGER)")
+    c.executemany("INSERT INTO jup_prices VALUES (?, 0, 'M', ?, 0)", [(100.0, 1.0), (104.0, 1.1), (140.0, 2.0)])
+    c.commit(); c.close()
+    assert price_near(db, "M", 105.0) == 1.1 and price_near(db, "M", 125.0) is None
+    assert price_near(tmp_path / "none.db", "M", 105.0) is None

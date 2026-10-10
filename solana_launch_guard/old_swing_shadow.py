@@ -184,6 +184,17 @@ def history(connection: sqlite3.Connection, mint: str, now: float, hours: float 
     return prices, changes
 
 
+def passes_entry_rules(liquidity: float | None, change_24h: float | None, *, min_liquidity_usd: float,
+                       max_change_24h_pct: float) -> bool:
+    """The calm-token rule (2026-10-10): of 211 entries, the 27 disaster stops were all small-pool tokens
+    that had just exploded (a 24 h change of hundreds or thousands of percent); pool >= $150k with a 24 h
+    change under 30% kept 129 entries, 1 disaster stop and +$40.56 where all 211 made -$4.94. Either limit
+    at 0 (or below) is off; an unknown 24 h change passes."""
+    if min_liquidity_usd > 0 and (liquidity or 0) < min_liquidity_usd:
+        return False
+    return not (max_change_24h_pct > 0 and change_24h is not None and change_24h >= max_change_24h_pct)
+
+
 def passes_safety(top_holders_pct: float | None, mint_auth_off: int | None, freeze_auth_off: int | None,
                   max_top_holders: float) -> bool:
     """False if the mint or freeze authority is known to be live or the top holders own too much;
@@ -205,6 +216,8 @@ def run_cycle(
     max_hold = _env_float("OLD_SWING_MAX_HOLD_DAYS", 30.0)
     cooldown = _env_float("OLD_SWING_COOLDOWN_HOURS", 24.0) * 3600
     max_top = _env_float("OLD_SWING_MAX_TOP_HOLDERS_PCT", 70.0)
+    min_entry_liquidity = _env_float("OLD_SWING_MIN_ENTRY_LIQUIDITY_USD", 0.0)
+    max_entry_change = _env_float("OLD_SWING_MAX_ENTRY_CHANGE_24H_PCT", 0.0)
     max_positions = int(_env_float("OLD_SWING_MAX_POSITIONS", 300))
     fresh = latest_rows(connection, now - 180)
     account = (book.load() or {}).get("agents", {}).get(OLD_SWING_AGENT_ID, {})
@@ -241,6 +254,9 @@ def run_cycle(
         if previous.get("closed_at") and now - float(previous["closed_at"]) < cooldown:
             continue
         if not passes_safety(row[5], row[6], row[7], max_top):
+            continue
+        if not passes_entry_rules(row[3], row[4], min_liquidity_usd=min_entry_liquidity,
+                                  max_change_24h_pct=max_entry_change):
             continue
         prices, changes = history(connection, mint, now)
         scale = typical_move(changes)

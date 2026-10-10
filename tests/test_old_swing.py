@@ -162,3 +162,14 @@ def test_an_authority_still_live_blocks_the_entry(tmp_path):
     blocked = _cycle(book, {}, tmp_path, _flat_then(102.0), NOW,
                      audit={"topHoldersPercentage": 30.0, "mintAuthorityDisabled": False, "freezeAuthorityDisabled": True})
     assert not blocked["bought"]
+
+
+def test_calm_token_entry_rule():
+    from solana_launch_guard.old_swing_shadow import passes_entry_rules
+
+    rule = dict(min_liquidity_usd=150_000, max_change_24h_pct=30)
+    assert passes_entry_rules(200_000, 5.0, **rule) and passes_entry_rules(200_000, None, **rule)
+    assert not passes_entry_rules(120_000, 5.0, **rule)               # pool too small
+    assert not passes_entry_rules(900_000, 1423.0, **rule)            # just exploded
+    assert not passes_entry_rules(900_000, 30.0, **rule)
+    assert passes_entry_rules(50_000, 500.0, min_liquidity_usd=0, max_change_24h_pct=0)    # both limits off
