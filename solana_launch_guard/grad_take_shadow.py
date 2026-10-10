@@ -491,9 +491,9 @@ _REFERENCE: list[float] = [0.0, 0.0]      # [computed at, median Jupiter USD pri
 
 
 def usd_per_sol_reference(now: float, *, max_age: float = 300.0, ticks_db: str | Path | None = None,
-                          fast_db: str | Path | None = None, minutes: float = 30.0) -> float | None:
+                          fast_db: str | Path | None = None, minutes: float = 240.0) -> float | None:
     """The median of (Jupiter's USD price / the pool's SOL price) over the tokens the pool recorder
-    saw in the last `minutes`: what one SOL is worth in Jupiter's prices, whatever Jupiter uses for
+    watched in the last `minutes`: what one SOL is worth in Jupiter's prices, whatever Jupiter uses for
     SOL (it held at 117.5 +-1 for 20 hours here). A token's two prices should differ from it only by
     noise. None when fewer than 8 tokens can be compared; cached for `max_age` seconds."""
     if _REFERENCE[1] > 0 and now - _REFERENCE[0] < max_age:
@@ -503,23 +503,29 @@ def usd_per_sol_reference(now: float, *, max_age: float = 300.0, ticks_db: str |
         ticks = sqlite3.connect(f"file:{ticks_db or POOL_TICKS_DB}?mode=ro", uri=True, timeout=5)
         fast = sqlite3.connect(f"file:{fast_db or FAST_PRICES_DB}?mode=ro", uri=True, timeout=5)
         try:
-            for mint, at, price_sol in ticks.execute(
-                    "SELECT mint, MAX(at), price_sol FROM pool_ticks WHERE at > ? GROUP BY mint "
-                    "LIMIT 200", (now - minutes * 60,)):
-                if not price_sol or price_sol <= 0:
+            # for each token the pool recorder watched lately, one of its ticks against the nearest
+            # Jupiter price (the recorder prices a token for a few minutes after it graduates)
+            for mint, first, last in ticks.execute(
+                    "SELECT mint, MIN(at), MAX(at) FROM pool_ticks WHERE at > ? GROUP BY mint LIMIT 300",
+                    (now - minutes * 60,)):
+                at = (first + last) / 2
+                tick = ticks.execute(
+                    "SELECT at, price_sol FROM pool_ticks WHERE mint=? AND at >= ? ORDER BY at LIMIT 1",
+                    (mint, at)).fetchone()
+                if not tick or not tick[1] or tick[1] <= 0:
                     continue
                 row = fast.execute(
                     "SELECT price FROM jup_prices WHERE mint=? AND at BETWEEN ? AND ? "
-                    "ORDER BY ABS(at - ?) LIMIT 1", (mint, at - 8, at + 8, at)).fetchone()
+                    "ORDER BY ABS(at - ?) LIMIT 1", (mint, tick[0] - 6, tick[0] + 6, tick[0])).fetchone()
                 if row and row[0] and row[0] > 0:
-                    ratios.append(float(row[0]) / float(price_sol))
+                    ratios.append(float(row[0]) / float(tick[1]))
         finally:
             ticks.close()
             fast.close()
     except (OSError, sqlite3.Error):
-        return None
+        return _REFERENCE[1] or None
     if len(ratios) < 8:
-        return None
+        return _REFERENCE[1] or None            # keep the last good value: the ratio barely moves
     _REFERENCE[0], _REFERENCE[1] = now, statistics.median(ratios)
     return _REFERENCE[1]
 
