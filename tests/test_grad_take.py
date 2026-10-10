@@ -310,7 +310,7 @@ def test_the_early_snapshot_is_compared_with_the_one_at_the_buy():
     assert "holder_count_change" not in early_fields({"holder_count": None}, now)
 
 
-def test_the_filter_variant_skips_tokens_with_few_sells_and_buys_the_rest(tmp_path):
+def test_the_filter_variant_skips_tokens_with_few_pool_updates_and_buys_the_rest(tmp_path):
     from solana_launch_guard.grad_take_shadow import (
         GRAD_FILTER_AGENT_ID,
         SHADOW_CASH_USD,
@@ -326,16 +326,38 @@ def test_the_filter_variant_skips_tokens_with_few_sells_and_buys_the_rest(tmp_pa
         def info(self, mint):
             return {"created_at": GRAD - 5, "creator_sol": 85.0, "creator": "C", "creator_launches": 1}
 
-    def attempt(mint, snap, final=False):
+    def attempt(mint, ticks):
         return try_entry(
             book, mint, GRAD, index=One(), prices={mint: 1.0},
             liquidity_of=lambda m: {"liquidity_usd": 52_000.0, "symbol": "SSS"}, skip_log=None, now=NOW,
             order_usd=10.0, max_open=60, min_liquidity_usd=20_000.0, max_graduation_age_s=60.0,
-            min_creator_sol=10.0, max_creator_launches=1, final=final, agent_id=GRAD_FILTER_AGENT_ID,
-            min_sells_5m=15, snapshot_of=lambda m: snap)
+            min_creator_sol=10.0, max_creator_launches=1, final=False, agent_id=GRAD_FILTER_AGENT_ID,
+            min_pool_ticks=10, pool_ticks_of=lambda m, now: ticks)
 
-    outcome, detail = attempt("F1" + "x" * 42, {"sells_5m": 8.0})
-    assert outcome == "skip" and "8 sells" in detail["reason"]
-    assert attempt("F2" + "x" * 42, {"sells_5m": 15.0})[0] == "bought"        # 15 is enough
-    assert attempt("F3" + "x" * 42, {})[0] == "bought"                         # no data: not a reason to skip
+    outcome, detail = attempt("F1" + "x" * 42, 4)
+    assert outcome == "skip" and "4 pool updates" in detail["reason"]
+    assert attempt("F2" + "x" * 42, 10)[0] == "bought"                          # 10 is enough
+    assert attempt("F3" + "x" * 42, None)[0] == "bought"                        # recorder down: never blocks
     assert set(book.load()["agents"][GRAD_FILTER_AGENT_ID]["positions"]) == {"F2" + "x" * 42, "F3" + "x" * 42}
+
+
+def test_pool_tick_count_counts_the_window_and_is_none_when_the_recorder_is_stale(tmp_path):
+    import os
+    import sqlite3
+    import time
+
+    from solana_launch_guard.grad_take_shadow import pool_tick_count
+
+    db = tmp_path / "ticks.db"
+    connection = sqlite3.connect(db)
+    connection.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, "
+                       "quote_reserve REAL, price_sol REAL)")
+    now = time.time()
+    connection.executemany("INSERT INTO pool_ticks VALUES (?, 'M', 1, 1, 1, 1)",
+                           [(now - 3 - i,) for i in range(5)] + [(now - 40,)])
+    connection.commit()
+    connection.close()
+    assert pool_tick_count("M", now, db_path=db) == 5 and pool_tick_count("other", now, db_path=db) == 0
+    os.utime(db, (now - 600, now - 600))
+    assert pool_tick_count("M", now, db_path=db) is None                       # not written for 10 minutes
+    assert pool_tick_count("M", now, db_path=tmp_path / "missing.db") is None

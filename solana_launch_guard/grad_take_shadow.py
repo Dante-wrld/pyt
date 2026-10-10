@@ -322,14 +322,15 @@ def try_entry(
     max_open: int, min_liquidity_usd: float, max_graduation_age_s: float,
     min_creator_sol: float, max_creator_launches: int, final: bool,
     agent_id: str = GRAD_TAKE_AGENT_ID, prior_fits: int = 0, max_prior_fits: int | None = None,
-    min_sells_5m: int | None = None, snapshot_of: Callable[[str], dict[str, Any]] | None = None,
+    min_pool_ticks: int | None = None, pool_ticks_of: Callable[[str, float], int | None] | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """Decide on one graduation. Returns ("bought" | "skip" | "wait", detail); "wait" means a
     price or the pool size is not known yet and the next cycle may try again (unless `final`).
     `prior_fits` is how many other fitting graduations came in the 2 minutes before this one;
-    with `max_prior_fits` set (grad-solo-v1: 0), more than that skips it. With `min_sells_5m` set
-    (grad-filter-v1), a token with fewer sells in the last 5 minutes (Jupiter, via `snapshot_of`) is
-    skipped: the rugs of 2026-10-08/09 had a median 8 sells against 46 for the rest."""
+    with `max_prior_fits` set (grad-solo-v1: 0), more than that skips it. With `min_pool_ticks` set
+    (grad-filter-v1), a token whose pool showed fewer reserve updates than that in the 12 seconds
+    before the buy (`pool_ticks_of(mint, now)`; None = recorder down, no skip) is skipped: on 262
+    grad trades, under 10 updates rugged 8.5% against 2.4% (3 of 41 and 5 of 53 in the two halves)."""
     reason = entry_block_reason(
         index.info(mint), graduated_at, max_graduation_age_s=max_graduation_age_s,
         min_creator_sol=min_creator_sol, max_creator_launches=max_creator_launches)
@@ -359,13 +360,11 @@ def try_entry(
                      min_liquidity_usd)
         return "skip", {"reason": f"pool ${liquidity:,.0f} under the ${min_liquidity_usd:,.0f} floor",
                         "quiet": False}
-    if min_sells_5m is not None and snapshot_of is not None:
-        sells = (snapshot_of(mint) or {}).get("sells_5m")
-        # Jupiter has no trading data for about a quarter of new tokens; those did as well as the rest
-        # (68 trades, 5.9% rugs), so no data is no reason to skip: the filter only acts on a known count
-        if sells is not None and sells < min_sells_5m:
-            return "skip", {"reason": f"only {sells:g} sells in the last 5 min (under {min_sells_5m})",
-                            "quiet": False}
+    if min_pool_ticks is not None and pool_ticks_of is not None:
+        ticks = pool_ticks_of(mint, now)
+        if ticks is not None and ticks < min_pool_ticks:
+            return "skip", {"reason": f"only {ticks} pool updates in the 12 s before the buy "
+                                      f"(under {min_pool_ticks})", "quiet": False}
     entry_price = price * (1 + impact_pct(order_usd, liquidity) / 100) if liquidity > 0 else price
     info = index.info(mint) or {}
     try:
@@ -419,6 +418,30 @@ def price_updates(fast_db: str | Path, mint: str, since: float, until: float) ->
         finally:
             connection.close()
     except sqlite3.Error:
+        return None
+
+
+POOL_TICKS_DB = os.getenv("POOL_TICKS_DB", "launch_guard_pool_ticks.db")
+
+
+def pool_tick_count(mint: str, now: float, *, window: float = 12.0, db_path: str | Path | None = None,
+                    max_stale_seconds: float = 90.0) -> int | None:
+    """How many pool reserve updates the websocket recorder (pool_ticks.py) saw for the mint in the
+    `window` seconds before `now`. None when the recorder looks down (its db was not written in
+    `max_stale_seconds`) or cannot be read, so a dead recorder never blocks a buy."""
+    path = Path(db_path or POOL_TICKS_DB)
+    try:
+        written = max((f.stat().st_mtime for f in (path, Path(f"{path}-wal")) if f.exists()), default=0.0)
+        if time.time() - written > max_stale_seconds:
+            return None
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            return int(connection.execute(
+                "SELECT COUNT(*) FROM pool_ticks WHERE mint=? AND at BETWEEN ? AND ?",
+                (mint, now - window, now)).fetchone()[0])
+        finally:
+            connection.close()
+    except (OSError, sqlite3.Error):
         return None
 
 
@@ -558,7 +581,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--variant", choices=sorted(VARIANTS), default="take",
                         help="take: grad-take-v1; solo: grad-solo-v1 (skips bursts); "
                         "shadow: grad-shadow-v1 (no cash or slot limit, for time-of-day study); "
-                        "filter: grad-filter-v1 (the shadow's rules, skipping tokens with few sells)")
+                        "filter: grad-filter-v1 (the shadow's rules, skipping tokens with few pool updates before the buy)")
     parser.add_argument("--book", default=None)
     parser.add_argument("--interval", type=float, default=_env_float("GRAD_TAKE_INTERVAL_SECONDS", 5.0))
     parser.add_argument("--once", action="store_true")
@@ -575,7 +598,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
     max_prior_fits = (int(_env_float("GRAD_SOLO_MAX_PRIOR_FITS", 0))
                       if args.variant == "solo" else None)
-    min_sells_5m = int(_env_float("GRAD_FILTER_MIN_SELLS_5M", 15)) if args.variant == "filter" else None
+    min_pool_ticks = int(_env_float("GRAD_FILTER_MIN_POOL_TICKS", 10)) if args.variant == "filter" else None
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
     order_usd = _env_float("GRAD_TAKE_ORDER_USD", 10.0)
@@ -657,7 +680,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                     min_liquidity_usd=min_liquidity, max_graduation_age_s=max_grad_age,
                     min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final,
                     agent_id=agent_id, prior_fits=fits.prior(mint, at), max_prior_fits=max_prior_fits,
-                    min_sells_5m=min_sells_5m, snapshot_of=snapshot_at_buy)
+                    min_pool_ticks=min_pool_ticks, pool_ticks_of=pool_tick_count)
                 if outcome == "wait":
                     continue
                 decided.add(mint)
