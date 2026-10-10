@@ -762,6 +762,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     early_after = _env_float("GRAD_EARLY_SNAPSHOT_SECONDS", 10.0)
     # who holds the supply, pool left out (needs a private Solana RPC: the public one answers 429 to
     # getTokenLargestAccounts); off unless GRAD_HOLDER_FORENSICS=1
+    rugcheck = None
+    if _env_float("GRAD_RUGCHECK", 1.0) > 0:
+        from .rugcheck_log import RugCheckWorker
+
+        rugcheck = RugCheckWorker()
     holders = None
     if _env_float("GRAD_HOLDER_FORENSICS", 0.0) > 0:
         from .holder_forensics import HolderWorker
@@ -803,6 +808,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                                               min_creator_sol=min_creator_sol,
                                               max_creator_launches=max_launches) is not None):
                     continue
+                if rugcheck is not None:
+                    rugcheck.request(mint)
                 if holders is not None:
                     holders.request(mint, (index.info(mint) or {}).get("creator"))
                 snap = token_snapshot(mint)
@@ -837,7 +844,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                     record_graduate_entry(context_path(), detail, graduated_at=at,
                                           fit_before=fits.prior(mint, at), now=now, agent_id=agent_id,
                                           snapshot={**now_snap, **early_fields(early_snaps.get(mint), now_snap),
-                                                    **(holders.get(mint) if holders is not None else {})})
+                                                    **(holders.get(mint) if holders is not None else {}),
+                                                    **(rugcheck.get(mint) if rugcheck is not None else {})})
                 elif not detail.get("quiet"):
                     LOGGER.info("%s skipped %s: %s", tag, mint[:8], detail["reason"])
             fits.prune(now)
