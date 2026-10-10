@@ -80,7 +80,10 @@ except (OSError, IndexError, AttributeError):
 rows, push_books = [], []
 for name, path, per_buy in BOOKS:
     d = json.load(open(path))["agents"][name]
-    t = d.get("completed_trades", [])
+    all_trades = d.get("completed_trades", [])
+    # a stale Jupiter price on a brand-new token booked +190% in seconds (2026-10-09, never real): left out
+    fake = [x for x in all_trades if x["return_pct"] > 100 and x.get("holding_seconds", 1e9) < 120]
+    t = [x for x in all_trades if x not in fake]
     ts = lambda x: dt.datetime.fromisoformat(x["closed_at"]).timestamp()
     since_guard = [x for x in t if ts(x) > GUARD]
     last2h = [x for x in t if ts(x) > NOW - 7200]
@@ -88,7 +91,7 @@ for name, path, per_buy in BOOKS:
     opn = len(d.get("positions", {}))
     cash = d["cash_usd"]
     rows.append(f"{name:17s} total {pnl(t):+7.2f} ({len(t)} trades) | since guard {pnl(since_guard):+7.2f} "
-                f"({len(since_guard)}) | last 2h {pnl(last2h):+6.2f} ({len(last2h)}) | cash {cash:6.2f} open {opn}")
+                f"({len(since_guard)}) | last 2h {pnl(last2h):+6.2f} ({len(last2h)}) | cash {cash:6.2f} open {opn}" + (f" | {len(fake)} fake stale-price trade(s) left out" if fake else ""))
     if name in ("young-big-v1", "young-trail-v1", "young-dip-v1", "young-step-v1", "young-guard-v1", "young-rebuy-v1", "momentum-take-v1", "hunter-v1"):
         push_books.append(f"{ {'young-big-v1':'young','young-trail-v1':'trail','young-dip-v1':'dip','young-step-v1':'step','young-guard-v1':'guard','young-rebuy-v1':'rebuy'}.get(name, name.split('-')[0][:6]) } {pnl(last2h):+.1f}/{len(last2h)}t")
     if opn == 0 and cash < per_buy and name != "swing-v1":

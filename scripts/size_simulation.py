@@ -66,7 +66,8 @@ def load_trades(name: str, path: str) -> list[dict]:
         data = json.loads((ROOT / path).read_text())
     except (OSError, ValueError):
         return []
-    return list(data.get("agents", {}).get(name, {}).get("completed_trades", []))
+    return [t for t in data.get("agents", {}).get(name, {}).get("completed_trades", [])
+            if not (t["return_pct"] > 100 and t.get("holding_seconds", 1e9) < 120)]   # stale-price fakes
 
 
 def liquidity_at(db: sqlite3.Connection, mint: str, t: float) -> float | None:

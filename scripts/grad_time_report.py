@@ -26,7 +26,8 @@ PARTS = (("night 00-06", 0, 6), ("morning 06-11", 6, 11), ("midday 11-15", 11, 1
 
 def load(since: float) -> list[dict]:
     book = json.loads((ROOT / "launch_guard_grad_shadow_capital.json").read_text())
-    trades = book["agents"]["grad-shadow-v1"]["completed_trades"]
+    trades = [t for t in book["agents"]["grad-shadow-v1"]["completed_trades"]
+              if not (t["return_pct"] > 100 and t.get("holding_seconds", 1e9) < 120)]   # stale-price fakes
     bursts: dict[tuple[str, int], int] = {}
     try:
         for line in (ROOT / "launch_guard_entry_context.jsonl").read_text().splitlines():
