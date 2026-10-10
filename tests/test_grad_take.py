@@ -397,3 +397,62 @@ def test_two_peak_exit_runs_through_close_due_positions(tmp_path):
         assert bool(sold) is sells, name
         if sold and name == "rush_floor":
             assert "two-peak floor" in sold[0]["reasons"][-1]
+
+
+def test_price_disagreement_flags_a_stale_jupiter_price_and_fails_open(tmp_path):
+    import sqlite3
+
+    from solana_launch_guard.grad_take_shadow import price_disagreement
+
+    db = tmp_path / "ticks.db"
+    connection = sqlite3.connect(db)
+    connection.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, "
+                       "quote_reserve REAL, price_sol REAL)")
+    connection.execute("INSERT INTO pool_ticks VALUES (?, 'M', 1, 1, 1, 3.3e-6)", (NOW - 2,))
+    connection.commit()
+    connection.close()
+    reference = lambda now: 120.0                                                                   # noqa: E731
+    check = lambda price, **k: price_disagreement("M", price, NOW, max_pct=20, reference=reference,   # noqa: E731
+                                                  db_path=db, **k)
+    assert check(0.000396) is None                                    # 3.3e-6 x 120 = 0.000396: agree
+    assert check(0.000380) is None                                    # 4% off is fine
+    assert "-66%" in check(0.000134)                                  # the stale low price of 851Hy9az
+    assert "+50%" in check(0.000594)                                  # a stale high price over a dumping pool
+    assert price_disagreement("other", 0.5, NOW, max_pct=20, reference=reference, db_path=db) is None   # no tick yet
+    assert price_disagreement("M", 0.000134, NOW, max_pct=20, reference=lambda n: None, db_path=db) is None
+    assert price_disagreement("M", 0.000134, NOW, max_pct=20, reference=reference, db_path=tmp_path / "no.db") is None
+
+
+def test_try_entry_waits_on_a_price_disagreement_and_skips_at_the_end(tmp_path):
+    book = _book(tmp_path)
+    kwargs = dict(price_check=lambda mint, price, now: "Jupiter's price is -66% from the pool's own price")
+    outcome, detail = _enter(book, final=False, **kwargs)
+    assert outcome == "wait" and detail is None
+    outcome, detail = _enter(book, final=True, **kwargs)
+    assert outcome == "skip" and "-66%" in detail["reason"]
+    assert _enter(book, price_check=lambda mint, price, now: None)[0] == "bought"
+
+
+def test_usd_per_sol_reference_is_the_median_ratio_and_none_without_enough_tokens(tmp_path):
+    import sqlite3
+
+    from solana_launch_guard import grad_take_shadow as g
+
+    ticks, fast = tmp_path / "t.db", tmp_path / "f.db"
+    a = sqlite3.connect(ticks)
+    a.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
+    b = sqlite3.connect(fast)
+    b.execute("CREATE TABLE jup_prices (at REAL, latency_ms REAL, mint TEXT, price REAL, block_id INTEGER)")
+    for i in range(7):
+        a.execute("INSERT INTO pool_ticks VALUES (?, ?, 1, 1, 1, 1e-6)", (NOW - 20, f"M{i}"))
+        b.execute("INSERT INTO jup_prices VALUES (?, 0, ?, ?, 0)", (NOW - 20, f"M{i}", 117.5e-6))
+    a.commit(); b.commit()
+    g._REFERENCE[:] = [0.0, 0.0]
+    assert g.usd_per_sol_reference(NOW, ticks_db=ticks, fast_db=fast) is None          # only 7 tokens
+    for i in range(7, 10):
+        a.execute("INSERT INTO pool_ticks VALUES (?, ?, 1, 1, 1, 1e-6)", (NOW - 20, f"M{i}"))
+        b.execute("INSERT INTO jup_prices VALUES (?, 0, ?, ?, 0)", (NOW - 20, f"M{i}", 117.5e-6 if i < 9 else 40e-6))
+    a.commit(); b.commit()
+    value = g.usd_per_sol_reference(NOW, ticks_db=ticks, fast_db=fast)
+    assert abs(value - 117.5) < 0.01                                                   # one stale outlier ignored
+    g._REFERENCE[:] = [0.0, 0.0]

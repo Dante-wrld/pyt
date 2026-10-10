@@ -46,6 +46,7 @@ import json
 import logging
 import os
 import sqlite3
+import statistics
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -359,6 +360,7 @@ def try_entry(
     min_creator_sol: float, max_creator_launches: int, final: bool,
     agent_id: str = GRAD_TAKE_AGENT_ID, prior_fits: int = 0, max_prior_fits: int | None = None,
     min_pool_ticks: int | None = None, pool_ticks_of: Callable[[str, float], int | None] | None = None,
+    price_check: Callable[[str, float, float], str | None] | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """Decide on one graduation. Returns ("bought" | "skip" | "wait", detail); "wait" means a
     price or the pool size is not known yet and the next cycle may try again (unless `final`).
@@ -384,6 +386,10 @@ def try_entry(
     price = prices.get(mint)
     if not price or price <= 0:
         return ("skip", {"reason": "no price", "quiet": False}) if final else ("wait", None)
+    if price_check is not None:
+        disagreement = price_check(mint, price, now)
+        if disagreement:
+            return ("skip", {"reason": disagreement, "quiet": False}) if final else ("wait", None)
     pool = liquidity_of(mint) if min_liquidity_usd > 0 else {"liquidity_usd": 0.0}
     liquidity = float((pool or {}).get("liquidity_usd") or 0)
     if min_liquidity_usd > 0 and liquidity <= 0:
@@ -479,6 +485,77 @@ def pool_tick_count(mint: str, now: float, *, window: float = 12.0, db_path: str
             connection.close()
     except (OSError, sqlite3.Error):
         return None
+
+
+_REFERENCE: list[float] = [0.0, 0.0]      # [computed at, median Jupiter USD price / pool SOL price]
+
+
+def usd_per_sol_reference(now: float, *, max_age: float = 300.0, ticks_db: str | Path | None = None,
+                          fast_db: str | Path | None = None, minutes: float = 30.0) -> float | None:
+    """The median of (Jupiter's USD price / the pool's SOL price) over the tokens the pool recorder
+    saw in the last `minutes`: what one SOL is worth in Jupiter's prices, whatever Jupiter uses for
+    SOL (it held at 117.5 +-1 for 20 hours here). A token's two prices should differ from it only by
+    noise. None when fewer than 8 tokens can be compared; cached for `max_age` seconds."""
+    if _REFERENCE[1] > 0 and now - _REFERENCE[0] < max_age:
+        return _REFERENCE[1]
+    ratios: list[float] = []
+    try:
+        ticks = sqlite3.connect(f"file:{ticks_db or POOL_TICKS_DB}?mode=ro", uri=True, timeout=5)
+        fast = sqlite3.connect(f"file:{fast_db or FAST_PRICES_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            for mint, at, price_sol in ticks.execute(
+                    "SELECT mint, MAX(at), price_sol FROM pool_ticks WHERE at > ? GROUP BY mint "
+                    "LIMIT 200", (now - minutes * 60,)):
+                if not price_sol or price_sol <= 0:
+                    continue
+                row = fast.execute(
+                    "SELECT price FROM jup_prices WHERE mint=? AND at BETWEEN ? AND ? "
+                    "ORDER BY ABS(at - ?) LIMIT 1", (mint, at - 8, at + 8, at)).fetchone()
+                if row and row[0] and row[0] > 0:
+                    ratios.append(float(row[0]) / float(price_sol))
+        finally:
+            ticks.close()
+            fast.close()
+    except (OSError, sqlite3.Error):
+        return None
+    if len(ratios) < 8:
+        return None
+    _REFERENCE[0], _REFERENCE[1] = now, statistics.median(ratios)
+    return _REFERENCE[1]
+
+
+def price_disagreement(mint: str, price: float, now: float, *, max_pct: float,
+                       reference: Callable[[float], float | None] = usd_per_sol_reference,
+                       db_path: str | Path | None = None, max_age: float = 15.0) -> str | None:
+    """A reason to skip when Jupiter's USD price for the mint is more than `max_pct` away from the
+    pool's own price (the recorder's latest reserve ratio x the reference USD per SOL), else None. Jupiter's price
+    for a brand-new token can lag by seconds: 851Hy9az was bought at 0.000134 against the pool's
+    0.000395, booked as +192% five seconds later and was +$19 of paper profit that never existed;
+    on 302 entries the two prices agreed within 10% for 98%, and the four that were 22-50% apart in
+    the other direction (a stale high price over a pool already dumping) all lost 16-28%.
+    Nothing to compare (recorder down, no tick yet, no reference) is no reason to skip."""
+    path = Path(db_path or POOL_TICKS_DB)
+    try:
+        written = max((f.stat().st_mtime for f in (path, Path(f"{path}-wal")) if f.exists()), default=0.0)
+        if time.time() - written > 90.0:
+            return None
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            row = connection.execute(
+                "SELECT price_sol FROM pool_ticks WHERE mint=? AND at BETWEEN ? AND ? "
+                "ORDER BY at DESC LIMIT 1", (mint, now - max_age, now + 1)).fetchone()
+        finally:
+            connection.close()
+        sol = reference(now)
+    except (OSError, sqlite3.Error):
+        return None
+    if not row or not row[0] or not sol or price <= 0:
+        return None
+    implied = float(row[0]) * sol
+    gap = (price / implied - 1) * 100
+    if abs(gap) > max_pct:
+        return f"Jupiter's price is {gap:+.0f}% from the pool's own price (limit {max_pct:g}%)"
+    return None
 
 
 def _ratio(part: Any, whole: Any) -> float | None:
@@ -657,6 +734,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     max_launches = int(_env_float("GRAD_TAKE_MAX_CREATOR_LAUNCHES", 1))
     grad_path = os.getenv("GRADUATIONS_PATH", DEFAULT_GRADUATIONS_PATH)
     index = CreateIndex(days=_env_float("GRAD_TAKE_CREATOR_DAYS", 3.0))
+    max_price_gap = _env_float("GRAD_PRICE_CHECK_PCT", 20.0)
+    price_check = ((lambda mint, price, now: price_disagreement(mint, price, now, max_pct=max_price_gap))
+                   if max_price_gap > 0 else None)
     skip_log = FloorSkipLog(agent_id)
     LOGGER.warning(
         "%s (paper only): buy %gs after graduation tokens graduating within %gs of "
@@ -728,7 +808,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                     min_liquidity_usd=min_liquidity, max_graduation_age_s=max_grad_age,
                     min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final,
                     agent_id=agent_id, prior_fits=fits.prior(mint, at), max_prior_fits=max_prior_fits,
-                    min_pool_ticks=min_pool_ticks, pool_ticks_of=pool_tick_count)
+                    min_pool_ticks=min_pool_ticks, pool_ticks_of=pool_tick_count,
+                    price_check=price_check)
                 if outcome == "wait":
                     continue
                 decided.add(mint)
