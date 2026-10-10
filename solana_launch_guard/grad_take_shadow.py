@@ -760,6 +760,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     decided: set[str] = set()
     early_snaps: dict[str, dict[str, Any]] = {}
     early_after = _env_float("GRAD_EARLY_SNAPSHOT_SECONDS", 10.0)
+    # who holds the supply, pool left out (needs a private Solana RPC: the public one answers 429 to
+    # getTokenLargestAccounts); off unless GRAD_HOLDER_FORENSICS=1
+    holders = None
+    if _env_float("GRAD_HOLDER_FORENSICS", 0.0) > 0:
+        from .holder_forensics import HolderWorker
+
+        holders = HolderWorker()
     fits = FitGraduations()
     buy_snaps: dict[str, dict[str, Any]] = {}
 
@@ -796,6 +803,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                                               min_creator_sol=min_creator_sol,
                                               max_creator_launches=max_launches) is not None):
                     continue
+                if holders is not None:
+                    holders.request(mint, (index.info(mint) or {}).get("creator"))
                 snap = token_snapshot(mint)
                 if snap:
                     snap["_at_offset"] = round(now - at, 1)
@@ -827,7 +836,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                     now_snap = snapshot_at_buy(mint)
                     record_graduate_entry(context_path(), detail, graduated_at=at,
                                           fit_before=fits.prior(mint, at), now=now, agent_id=agent_id,
-                                          snapshot={**now_snap, **early_fields(early_snaps.get(mint), now_snap)})
+                                          snapshot={**now_snap, **early_fields(early_snaps.get(mint), now_snap),
+                                                    **(holders.get(mint) if holders is not None else {})})
                 elif not detail.get("quiet"):
                     LOGGER.info("%s skipped %s: %s", tag, mint[:8], detail["reason"])
             fits.prune(now)
