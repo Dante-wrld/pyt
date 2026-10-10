@@ -361,9 +361,9 @@ def try_entry(
                         "quiet": False}
     if min_sells_5m is not None and snapshot_of is not None:
         sells = (snapshot_of(mint) or {}).get("sells_5m")
-        if sells is None:
-            return ("skip", {"reason": "no trading data from Jupiter", "quiet": False}) if final else ("wait", None)
-        if sells < min_sells_5m:
+        # Jupiter has no trading data for about a quarter of new tokens; those did as well as the rest
+        # (68 trades, 5.9% rugs), so no data is no reason to skip: the filter only acts on a known count
+        if sells is not None and sells < min_sells_5m:
             return "skip", {"reason": f"only {sells:g} sells in the last 5 min (under {min_sells_5m})",
                             "quiet": False}
     entry_price = price * (1 + impact_pct(order_usd, liquidity) / 100) if liquidity > 0 else price

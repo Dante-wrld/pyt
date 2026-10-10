@@ -337,6 +337,5 @@ def test_the_filter_variant_skips_tokens_with_few_sells_and_buys_the_rest(tmp_pa
     outcome, detail = attempt("F1" + "x" * 42, {"sells_5m": 8.0})
     assert outcome == "skip" and "8 sells" in detail["reason"]
     assert attempt("F2" + "x" * 42, {"sells_5m": 15.0})[0] == "bought"        # 15 is enough
-    assert attempt("F3" + "x" * 42, {})[0] == "wait"                           # no data yet: try again
-    assert attempt("F4" + "x" * 42, {}, final=True)[0] == "skip"               # never buys blind
-    assert list(book.load()["agents"][GRAD_FILTER_AGENT_ID]["positions"]) == ["F2" + "x" * 42]
+    assert attempt("F3" + "x" * 42, {})[0] == "bought"                         # no data: not a reason to skip
+    assert set(book.load()["agents"][GRAD_FILTER_AGENT_ID]["positions"]) == {"F2" + "x" * 42, "F3" + "x" * 42}
