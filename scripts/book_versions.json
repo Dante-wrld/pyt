@@ -37,7 +37,7 @@
     "label": "calm-token rule, 10-10 13:32"
   },
   "grad-trim-v1": {
-    "since": "2026-10-11T00:00:00",
-    "label": "75 s buy + busy trim + falling-volume check, plain exit"
+    "since": "2026-10-11T18:23:41",
+    "label": "v2: + 5-minute trading floors (after 51 trades of v1: +$15.22)"
   }
 }
