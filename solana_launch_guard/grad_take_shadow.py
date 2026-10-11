@@ -408,24 +408,26 @@ def try_entry(
         return "skip", {"reason": "no free slot", "quiet": False}
     price = prices.get(mint)
     if not price or price <= 0:
-        return ("skip", {"reason": "no price", "quiet": False}) if final else ("wait", None)
+        return ("skip", {"reason": "no price", "quiet": False}) if final else ("wait", {"reason": "no price yet"})
     if ref_price_of is not None:
         # a late buy (grad-late-v1) skips a token already down since the normal entry time: most rugs have
         # happened by then (replay of 467 paths: skip if under -3%)
         ref = ref_price_of(mint)
         if ref is None:
-            return ("skip", {"reason": "no price from the normal entry time", "quiet": False}) if final else ("wait", None)
+            return ("skip", {"reason": "no price from the normal entry time", "quiet": False}) if final else (
+                "wait", {"reason": "no price from the normal entry time yet"})
         if (price / ref - 1) * 100 < -max_drop_since_ref_pct:
             return "skip", {"reason": f"already {(price / ref - 1) * 100:+.1f}% since the normal entry time",
                             "quiet": False}
     if price_check is not None:
         disagreement = price_check(mint, price, now)
         if disagreement:
-            return ("skip", {"reason": disagreement, "quiet": False}) if final else ("wait", None)
+            return ("skip", {"reason": disagreement, "quiet": False}) if final else ("wait", {"reason": disagreement})
     pool = liquidity_of(mint) if min_liquidity_usd > 0 else {"liquidity_usd": 0.0}
     liquidity = float((pool or {}).get("liquidity_usd") or 0)
     if min_liquidity_usd > 0 and liquidity <= 0:
-        return ("skip", {"reason": "pool size unknown", "quiet": False}) if final else ("wait", None)
+        return ("skip", {"reason": "pool size unknown", "quiet": False}) if final else (
+            "wait", {"reason": "pool size unknown yet"})
     if liquidity < min_liquidity_usd:
         if skip_log is not None:
             skip_log({"mint": mint, "symbol": (pool or {}).get("symbol") or mint[:8],
@@ -769,6 +771,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     min_pool_ticks = (int(_env_float("GRAD_FILTER_MIN_POOL_TICKS", 10))
                       if args.variant in ("filter", "combo") else None)
     late_entry = args.variant in ("late", "combo")
+    log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
@@ -894,6 +897,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                                   if late_entry else None),
                     max_drop_since_ref_pct=_env_float("GRAD_LATE_MAX_DROP_PCT", 3.0))
                 if outcome == "wait":
+                    if log_waits:
+                        LOGGER.info("%s waiting on %s %.0fs after graduation: %s", tag, mint[:8], now - at,
+                                    (detail or {}).get("reason"))
                     continue
                 decided.add(mint)
                 if outcome == "bought":

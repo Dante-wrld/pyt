@@ -427,7 +427,7 @@ def test_try_entry_waits_on_a_price_disagreement_and_skips_at_the_end(tmp_path):
     book = _book(tmp_path)
     kwargs = dict(price_check=lambda mint, price, now: "Jupiter's price is -66% from the pool's own price")
     outcome, detail = _enter(book, final=False, **kwargs)
-    assert outcome == "wait" and detail is None
+    assert outcome == "wait" and "Jupiter" in detail["reason"]
     outcome, detail = _enter(book, final=True, **kwargs)
     assert outcome == "skip" and "-66%" in detail["reason"]
     assert _enter(book, price_check=lambda mint, price, now: None)[0] == "bought"
