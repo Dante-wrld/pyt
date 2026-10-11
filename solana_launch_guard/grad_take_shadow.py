@@ -382,7 +382,8 @@ def try_entry(
     min_creator_sol: float, max_creator_launches: int, final: bool,
     agent_id: str = GRAD_TAKE_AGENT_ID, prior_fits: int = 0, max_prior_fits: int | None = None,
     min_pool_ticks: int | None = None, pool_ticks_of: Callable[[str, float], int | None] | None = None,
-    max_pool_ticks: int | None = None,
+    max_pool_ticks: int | None = None, require_pool_data: bool = False,
+    window_label: str = "in the 12 s before the buy",
     price_check: Callable[[str, float, float], str | None] | None = None,
     ref_price_of: Callable[[str], float | None] | None = None, max_drop_since_ref_pct: float = 3.0,
 ) -> tuple[str, dict[str, Any] | None]:
@@ -439,13 +440,19 @@ def try_entry(
                         "quiet": False}
     if (min_pool_ticks is not None or max_pool_ticks is not None) and pool_ticks_of is not None:
         ticks = pool_ticks_of(mint, now)
+        if require_pool_data and not ticks:
+            # None = the recorder is down; 0 = a quiet token or one the recorder never resolved: either way
+            # there is no measurement, so a churn cap cannot clear it (1.5% of 671 trades had 0)
+            return "skip", {"reason": "no pool data to measure the churn (recorder down or token not watched)",
+                            "quiet": False}
         if ticks is not None and min_pool_ticks is not None and ticks < min_pool_ticks:
-            return "skip", {"reason": f"only {ticks} pool updates in the 12 s before the buy "
+            return "skip", {"reason": f"only {ticks} pool updates {window_label} "
                                       f"(under {min_pool_ticks})", "quiet": False}
         if ticks is not None and max_pool_ticks is not None and ticks >= max_pool_ticks:
-            # heavy churn: all 3 rugs of grad-late-v1 had 79-97 updates in the first 12 s (median 19);
-            # on 650 graduation trades 60+ updates rugged 7.7% (10.8% in the later half), 10-59 only 2.4%
-            return "skip", {"reason": f"{ticks} pool updates in the 12 s before the buy (limit {max_pool_ticks})",
+            # heavy churn: all 3 rugs of grad-late-v1 had 79-97 updates between +20 s and +32 s after
+            # graduation (median 19); on 650 graduation trades 60+ rugged 7.7% (10.8% in the later half),
+            # 10-59 only 2.4%
+            return "skip", {"reason": f"{ticks} pool updates {window_label} (limit {max_pool_ticks})",
                             "quiet": False}
     entry_price = price * (1 + impact_pct(order_usd, liquidity) / 100) if liquidity > 0 else price
     info = index.info(mint) or {}
@@ -784,7 +791,9 @@ def main(argv: Sequence[str] | None = None) -> None:
            "late": "GRAD-LATE", "combo": "GRAD-COMBO"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
     two_peak = None
-    if args.variant in ("filter", "combo") and _env_float("GRAD_FILTER_TWO_PEAK", 1.0) > 0:
+    two_peak_on = (_env_float("GRAD_FILTER_TWO_PEAK", 1.0) > 0 if args.variant == "filter"
+                   else _env_float("GRAD_COMBO_TWO_PEAK", 1.0) > 0 if args.variant == "combo" else False)
+    if two_peak_on:
         two_peak = TwoPeak(take=policy.early_take_pct, band=_env_float("GRAD_FILTER_BAND_PCT", 5.5),
                            target=_env_float("GRAD_FILTER_TARGET_PCT", 8.0),
                            keep=_env_float("GRAD_FILTER_KEEP_PEAK", 0.8))
@@ -898,6 +907,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                     min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final,
                     agent_id=agent_id, prior_fits=fits.prior(mint, at), max_prior_fits=max_prior_fits,
                     min_pool_ticks=min_pool_ticks, max_pool_ticks=max_pool_ticks,
+                    require_pool_data=args.variant == "combo",
+                    window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
+                                  else "in the 12 s before the buy"),
                     pool_ticks_of=((lambda m, _now, at=at: pool_tick_count(m, at + normal_delay + 2))
                                    if args.variant == "combo" else pool_tick_count),
                     price_check=price_check,

@@ -525,3 +525,19 @@ def test_a_pool_update_cap_skips_heavy_churn_and_the_floor_can_be_off(tmp_path):
     book2.initialize(100_000)
     assert _enter(book2, pool_ticks_of=lambda m, now: 59, **common)[0] == "bought"        # 59 passes, 60 does not
     assert _enter(book2, pool_ticks_of=lambda m, now: None, **common)[0] in ("bought", "skip")   # recorder down: no skip for it
+
+
+def test_the_combo_needs_a_pool_measurement_and_names_its_window(tmp_path):
+    from solana_launch_guard.grad_take_shadow import GRAD_COMBO_AGENT_ID, GradComboCapitalBook
+
+    book = GradComboCapitalBook(tmp_path / "combo4.json")
+    book.initialize(100_000)
+    common = dict(agent_id=GRAD_COMBO_AGENT_ID, max_open=60, min_pool_ticks=None, max_pool_ticks=60,
+                  require_pool_data=True, window_label="between 20 s and 32 s after graduation",
+                  price_check=lambda m, p, n: None)
+    for ticks in (None, 0):                                           # recorder down, or nothing measured
+        outcome, detail = _enter(book, pool_ticks_of=lambda m, now, t=ticks: t, **common)
+        assert outcome == "skip" and "no pool data" in detail["reason"]
+    outcome, detail = _enter(book, pool_ticks_of=lambda m, now: 90, **common)
+    assert outcome == "skip" and "between 20 s and 32 s after graduation" in detail["reason"]
+    assert _enter(book, pool_ticks_of=lambda m, now: 25, **common)[0] == "bought"
