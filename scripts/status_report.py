@@ -33,6 +33,8 @@ BOOKS = [("momentum-take-v1", "launch_guard_momentum_take_capital.json", 10),
          ("grad-late-v1", "launch_guard_grad_late_capital.json", 10),
          ("grad-combo-v1", "launch_guard_grad_combo_capital.json", 10),
          ]
+VERSIONS = {k: v for k, v in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "book_versions.json"))).items()
+            if not k.startswith("_")}
 GUARD = dt.datetime(2026, 10, 4, 3, 7, 45, tzinfo=dt.timezone.utc).timestamp()
 alerts, topups = [], []
 
@@ -94,7 +96,15 @@ for name, path, per_buy in BOOKS:
     pnl = lambda xs: sum(x["realized_pnl_usd"] for x in xs)
     opn = len(d.get("positions", {}))
     cash = d["cash_usd"]
-    rows.append(f"{name:17s} total {pnl(t):+7.2f} ({len(t)} trades) | since guard {pnl(since_guard):+7.2f} "
+    ver = VERSIONS.get(name)
+    if ver:
+        # figures for the book's CURRENT version only (see scripts/book_versions.json); older versions are not mixed in
+        cur = [x for x in t if x["opened_at"][:19] >= ver["since"]]
+        rows.append(f"{name:17s} THIS VERSION ({ver['label']}): {len(cur)} trades {pnl(cur):+7.2f}, "
+                    f"{sum(x['return_pct'] <= -20 for x in cur)} rugs | last 2h {pnl(last2h):+6.2f} | cash {cash:6.2f} open {opn}"
+                    + (f" | {len(fake)} fake stale-price trade(s) left out" if fake else ""))
+    else:
+        rows.append(f"{name:17s} total {pnl(t):+7.2f} ({len(t)} trades) | since guard {pnl(since_guard):+7.2f} "
                 f"({len(since_guard)}) | last 2h {pnl(last2h):+6.2f} ({len(last2h)}) | cash {cash:6.2f} open {opn}" + (f" | {len(fake)} fake stale-price trade(s) left out" if fake else ""))
     if name in ("young-big-v1", "young-trail-v1", "young-dip-v1", "young-step-v1", "young-guard-v1", "young-rebuy-v1", "momentum-take-v1", "hunter-v1"):
         push_books.append(f"{ {'young-big-v1':'young','young-trail-v1':'trail','young-dip-v1':'dip','young-step-v1':'step','young-guard-v1':'guard','young-rebuy-v1':'rebuy'}.get(name, name.split('-')[0][:6]) } {pnl(last2h):+.1f}/{len(last2h)}t")
