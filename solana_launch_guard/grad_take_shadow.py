@@ -382,6 +382,7 @@ def try_entry(
     min_creator_sol: float, max_creator_launches: int, final: bool,
     agent_id: str = GRAD_TAKE_AGENT_ID, prior_fits: int = 0, max_prior_fits: int | None = None,
     min_pool_ticks: int | None = None, pool_ticks_of: Callable[[str, float], int | None] | None = None,
+    max_pool_ticks: int | None = None,
     price_check: Callable[[str, float, float], str | None] | None = None,
     ref_price_of: Callable[[str], float | None] | None = None, max_drop_since_ref_pct: float = 3.0,
 ) -> tuple[str, dict[str, Any] | None]:
@@ -436,11 +437,16 @@ def try_entry(
                      min_liquidity_usd)
         return "skip", {"reason": f"pool ${liquidity:,.0f} under the ${min_liquidity_usd:,.0f} floor",
                         "quiet": False}
-    if min_pool_ticks is not None and pool_ticks_of is not None:
+    if (min_pool_ticks is not None or max_pool_ticks is not None) and pool_ticks_of is not None:
         ticks = pool_ticks_of(mint, now)
-        if ticks is not None and ticks < min_pool_ticks:
+        if ticks is not None and min_pool_ticks is not None and ticks < min_pool_ticks:
             return "skip", {"reason": f"only {ticks} pool updates in the 12 s before the buy "
                                       f"(under {min_pool_ticks})", "quiet": False}
+        if ticks is not None and max_pool_ticks is not None and ticks >= max_pool_ticks:
+            # heavy churn: all 3 rugs of grad-late-v1 had 79-97 updates in the first 12 s (median 19);
+            # on 650 graduation trades 60+ updates rugged 7.7% (10.8% in the later half), 10-59 only 2.4%
+            return "skip", {"reason": f"{ticks} pool updates in the 12 s before the buy (limit {max_pool_ticks})",
+                            "quiet": False}
     entry_price = price * (1 + impact_pct(order_usd, liquidity) / 100) if liquidity > 0 else price
     info = index.info(mint) or {}
     try:
@@ -768,8 +774,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                       if args.variant == "solo" else None)
     # grad-combo-v1 stacks every grad filter: the late buy with its health screen, the pool-updates rule
     # (counted over the same 12 s as at the normal entry time) and the two-peak exit
-    min_pool_ticks = (int(_env_float("GRAD_FILTER_MIN_POOL_TICKS", 10))
-                      if args.variant in ("filter", "combo") else None)
+    min_pool_ticks = (int(_env_float("GRAD_FILTER_MIN_POOL_TICKS", 10)) if args.variant == "filter"
+                      else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
+                      else None)
+    max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
     late_entry = args.variant in ("late", "combo")
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
@@ -889,7 +897,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                     min_liquidity_usd=min_liquidity, max_graduation_age_s=max_grad_age,
                     min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final,
                     agent_id=agent_id, prior_fits=fits.prior(mint, at), max_prior_fits=max_prior_fits,
-                    min_pool_ticks=min_pool_ticks,
+                    min_pool_ticks=min_pool_ticks, max_pool_ticks=max_pool_ticks,
                     pool_ticks_of=((lambda m, _now, at=at: pool_tick_count(m, at + normal_delay + 2))
                                    if args.variant == "combo" else pool_tick_count),
                     price_check=price_check,

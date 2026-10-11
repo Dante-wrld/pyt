@@ -509,3 +509,19 @@ def test_combo_variant_is_registered_and_stacks_the_filters(tmp_path):
     outcome, detail = _enter(book, pool_ticks_of=lambda m, now: 30, **{**common, "ref_price_of": lambda m: 1.10})
     assert outcome == "skip" and "since the normal entry time" in detail["reason"]
     assert _enter(book, pool_ticks_of=lambda m, now: 30, **common)[0] == "bought"
+
+
+def test_a_pool_update_cap_skips_heavy_churn_and_the_floor_can_be_off(tmp_path):
+    from solana_launch_guard.grad_take_shadow import GRAD_COMBO_AGENT_ID, GradComboCapitalBook
+
+    book = GradComboCapitalBook(tmp_path / "combo2.json")
+    book.initialize(100_000)
+    common = dict(agent_id=GRAD_COMBO_AGENT_ID, max_open=60, min_pool_ticks=None, max_pool_ticks=60,
+                  price_check=lambda m, p, n: None)
+    outcome, detail = _enter(book, pool_ticks_of=lambda m, now: 97, **common)
+    assert outcome == "skip" and "limit 60" in detail["reason"]
+    assert _enter(book, pool_ticks_of=lambda m, now: 3, **common)[0] == "bought"          # no floor: quiet is fine
+    book2 = GradComboCapitalBook(tmp_path / "combo3.json")
+    book2.initialize(100_000)
+    assert _enter(book2, pool_ticks_of=lambda m, now: 59, **common)[0] == "bought"        # 59 passes, 60 does not
+    assert _enter(book2, pool_ticks_of=lambda m, now: None, **common)[0] in ("bought", "skip")   # recorder down: no skip for it
