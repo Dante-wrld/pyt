@@ -632,3 +632,35 @@ def test_trimbig_is_registered():
     from solana_launch_guard.grad_take_shadow import GRAD_TRIMBIG_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS
 
     assert VARIANTS["trimbig"][0] == GRAD_TRIMBIG_AGENT_ID and "trimbig" in UNLIMITED_VARIANTS
+
+
+def test_select_take_flags_the_high_mover_signature_and_defaults_to_the_small_take():
+    from solana_launch_guard.grad_take_shadow import select_take
+
+    act = {"pool_growth_pct": 1.6}
+    assert select_take(act, {"sells_5m": 120.0}) == (10.0, True)
+    assert select_take({"pool_growth_pct": 1.39}, {"sells_5m": 120.0}) == (5.0, False)     # pool not growing enough
+    assert select_take(act, {"sells_5m": 49.0}) == (5.0, False)                           # not enough two-way trading
+    assert select_take(act, {}) == (5.0, False) and select_take(None, {"sells_5m": 200.0}) == (5.0, False)
+    assert select_take(act, {"sells_5m": 120.0}, big=12.0) == (12.0, True)
+
+
+def test_a_position_can_have_its_own_take(tmp_path):
+    import dataclasses
+
+    from solana_launch_guard.grad_take_shadow import load_take_map, save_take_map
+
+    policy = grad_take_policy()
+    book = _book(tmp_path)
+    assert _enter(book, pool=1e9, min_liquidity_usd=0.0)[0] == "bought"
+    entry = book.load()["agents"][GRAD_TAKE_AGENT_ID]["positions"][MINT]["entry_price"]
+    big = dataclasses.replace(policy, early_take_pct=10.0)
+    # +6% reaches the normal +5% take but not a +10% one
+    assert close_due_positions(book, {MINT: entry * 1.06}, policy, order_usd=10.0, cost_pct=1.2, now=NOW,
+                               policy_for=lambda m: big) == []
+    sold = close_due_positions(book, {MINT: entry * 1.11}, policy, order_usd=10.0, cost_pct=1.2, now=NOW,
+                               policy_for=lambda m: big)
+    assert sold and "early take-profit" in sold[0]["reasons"][-1]
+    path = tmp_path / "takes.json"
+    save_take_map(path, {"M": 10.0})
+    assert load_take_map(path) == {"M": 10.0} and load_take_map(tmp_path / "none.json") == {}

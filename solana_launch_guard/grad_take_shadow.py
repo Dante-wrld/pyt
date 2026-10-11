@@ -389,7 +389,8 @@ def two_peak_enabled(variant: str) -> bool:
 def close_due_positions(book: CapitalBook, prices: dict[str, float], policy: ShadowRecoveryPolicy,
                         *, order_usd: float, cost_pct: float, now: float,
                         agent_id: str = GRAD_TAKE_AGENT_ID,
-                        two_peak: TwoPeak | None = None) -> list[dict[str, Any]]:
+                        two_peak: TwoPeak | None = None,
+                        policy_for: Callable[[str], ShadowRecoveryPolicy] | None = None) -> list[dict[str, Any]]:
     """Mark every open position and sell those the take, stop or hold limit says to; the sale
     pays the pool's impact again plus the flat cost. With `two_peak`, the policy's take is the high
     target and the rule sells earlier inside the band or on the peak floor."""
@@ -400,7 +401,8 @@ def close_due_positions(book: CapitalBook, prices: dict[str, float], policy: Sha
         if not price or price <= 0:
             continue
         marked = book.mark_shadow_position(agent_id, mint, price)
-        review = assess_exit(marked, {"price": price, "price_currency": "USD"}, policy, now=now)
+        review = assess_exit(marked, {"price": price, "price_currency": "USD"},
+                             policy_for(mint) if policy_for is not None else policy, now=now)
         review["mint"] = mint
         if two_peak is not None and review["state"] not in {"EXIT", "EMERGENCY_EXIT"}:
             reason = two_peak_exit(marked, two_peak)
@@ -712,7 +714,9 @@ def pool_activity(mint: str, graduated_at: float, *, db_path: str | Path | None 
 
     _, _, early = window(20, 32)
     buys, sells, late = window(32, 75)
-    return {"buys_32_75": float(buys), "sells_32_75": float(sells), "vol_20_32": early, "vol_32_75": late}
+    growth = (ticks[-1][1] / ticks[0][1] - 1) * 100 if ticks[0][1] else 0.0
+    return {"buys_32_75": float(buys), "sells_32_75": float(sells), "vol_20_32": early, "vol_32_75": late,
+            "pool_growth_pct": growth}
 
 
 class SnapshotWorker:
@@ -745,6 +749,34 @@ class SnapshotWorker:
                 for old in list(self.results)[:500]:
                     self.results.pop(old, None)
                     self._seen.discard(old)
+
+
+def select_take(activity: dict[str, float] | None, snapshot: dict[str, Any] | None, *, small: float = 5.0,
+                big: float = 10.0, min_pool_growth: float = 1.4, min_sells_5m: float = 50) -> tuple[float, bool]:
+    """(take %, flagged) for grad-trimbig-v1: the big take only for a token with the high-mover signature, i.e. the pool's
+    SOL up at least `min_pool_growth`% between +20 s and +75 s and at least `min_sells_5m` sells in 5 minutes (two-way
+    trading). On 415 trim-approved graduations +10% for those and +5% for the rest made +$83.54 against +$57.78 at +5% for
+    all, ahead in both halves, with 14 rugs against 13; +10% for everyone made 27 rugs. A token missing either number is
+    not flagged."""
+    if not activity or not snapshot or snapshot.get("sells_5m") is None:
+        return small, False
+    flagged = activity.get("pool_growth_pct", -99.0) >= min_pool_growth and float(snapshot["sells_5m"]) >= min_sells_5m
+    return (big if flagged else small), bool(flagged)
+
+
+def load_take_map(path: str | Path) -> dict[str, float]:
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+    return {str(k): float(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def save_take_map(path: str | Path, takes: dict[str, float]) -> None:
+    try:
+        Path(path).write_text(json.dumps(takes))
+    except OSError as exc:
+        LOGGER.warning("take map not saved: %s", exc)
 
 
 def trim_reason(activity: dict[str, float] | None, *, max_buys: float = 21, max_sells: float = 6,
@@ -944,10 +976,17 @@ def main(argv: Sequence[str] | None = None) -> None:
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
-    if args.variant == "trimbig":
-        # trimlite's entries with a bigger take: on the 555 trim-approved tokens +10% made +$115.62 against +$89.79 at +5%
-        # (halves +$66.06 / +$49.56), with the average win up from $0.45 to $0.86 and rugs up from 16 to 33
-        policy = dataclasses.replace(policy, early_take_pct=_env_float("GRAD_TRIMBIG_TAKE_PCT", 10.0))
+    take_map_path = "launch_guard_grad_trimbig_takes.json"
+    take_map = load_take_map(take_map_path) if args.variant == "trimbig" else {}
+    big_take = _env_float("GRAD_TRIMBIG_TAKE_PCT", 10.0)
+    policies: dict[float, ShadowRecoveryPolicy] = {}
+
+    def policy_for_mint(mint: str) -> ShadowRecoveryPolicy:
+        take = take_map.get(mint, policy.early_take_pct)
+        if take not in policies:
+            policies[take] = dataclasses.replace(policy, early_take_pct=take)
+        return policies[take]
+
     two_peak = None
     if two_peak_enabled(args.variant):
         two_peak = TwoPeak(take=policy.early_take_pct, band=_env_float("GRAD_FILTER_BAND_PCT", 5.5),
@@ -1006,7 +1045,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         holders = HolderWorker()
     fits = FitGraduations()
     buy_snaps: dict[str, dict[str, Any]] = {}
-    snap_worker = SnapshotWorker() if args.variant == "trim" else None
+    snap_worker = SnapshotWorker() if args.variant in ("trim", "trimbig") else None
 
     def snapshot_at_buy(mint: str) -> dict[str, Any]:
         """One Jupiter look per token at the buy, kept for the entry log (empty answers are retried)."""
@@ -1029,7 +1068,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             prices = jupiter_prices(wanted) if wanted else {}
             for review in close_due_positions(book, prices, policy, order_usd=order_usd,
                                               cost_pct=cost_pct, now=now, agent_id=agent_id,
-                                              two_peak=two_peak):
+                                              two_peak=two_peak,
+                                              policy_for=policy_for_mint if args.variant == "trimbig" else None):
                 record_exit(exit_context_path(), agent_id, review)
                 LOGGER.info("%s SELL %s %s %s", tag, review["mint"][:8], review["state"],
                             review["reasons"][-1])
@@ -1100,6 +1140,17 @@ def main(argv: Sequence[str] | None = None) -> None:
                                 detail["creator_sol"] or 0, detail["liquidity"], detail["price"],
                                 detail["entry_price"])
                     now_snap = snapshot_at_buy(mint)
+                    if args.variant == "trimbig":
+                        take, flagged = select_take(
+                            pool_activity(mint, at), snap_worker.get(mint) if snap_worker is not None else None,
+                            small=policy.early_take_pct, big=big_take,
+                            min_pool_growth=_env_float("GRAD_TRIMBIG_MIN_POOL_GROWTH", 1.4),
+                            min_sells_5m=_env_float("GRAD_TRIMBIG_MIN_SELLS_5M", 50))
+                        take_map[mint] = take
+                        save_take_map(take_map_path, take_map)
+                        now_snap = {**now_snap, "take_pct": take, "high_mover_flag": flagged}
+                        LOGGER.info("%s take for %s: +%g%% (%s)", tag, mint[:8], take,
+                                    "high-mover signature" if flagged else "normal")
                     record_graduate_entry(context_path(), detail, graduated_at=at,
                                           fit_before=fits.prior(mint, at), now=now, agent_id=agent_id,
                                           snapshot={**now_snap, **early_fields(early_snaps.get(mint), now_snap),
