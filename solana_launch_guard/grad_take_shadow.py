@@ -693,8 +693,42 @@ def pool_activity(mint: str, graduated_at: float, *, db_path: str | Path | None 
     return {"buys_32_75": float(buys), "sells_32_75": float(sells), "vol_20_32": early, "vol_32_75": late}
 
 
+class SnapshotWorker:
+    """Takes Jupiter's token snapshot (holders, 5-minute buys, sells and traders) on a background thread, so a slow
+    answer never delays a book's exits; the result is read later with get()."""
+
+    def __init__(self, fetch: Callable[[str], dict[str, Any]] | None = None) -> None:
+        import queue
+        import threading
+
+        self.results: dict[str, dict[str, Any]] = {}
+        self._queue: queue.Queue[str] = queue.Queue()
+        self._seen: set[str] = set()
+        self._fetch = fetch or token_snapshot
+        threading.Thread(target=self._run, daemon=True, name="grad-snapshot").start()
+
+    def request(self, mint: str) -> None:
+        if mint not in self._seen:
+            self._seen.add(mint)
+            self._queue.put(mint)
+
+    def get(self, mint: str) -> dict[str, Any]:
+        return self.results.get(mint, {})
+
+    def _run(self) -> None:
+        while True:
+            mint = self._queue.get()
+            self.results[mint] = self._fetch(mint) or {}
+            if len(self.results) > 2000:
+                for old in list(self.results)[:500]:
+                    self.results.pop(old, None)
+                    self._seen.discard(old)
+
+
 def trim_reason(activity: dict[str, float] | None, *, max_buys: float = 21, max_sells: float = 6,
-                min_volume_ratio: float = 0.75) -> str | None:
+                min_volume_ratio: float = 0.75, snapshot: dict[str, Any] | None = None,
+                require_snapshot: bool = False, min_buys_5m: float = 17, min_traders_5m: float = 15,
+                min_sells_5m: float = 3) -> str | None:
     """grad-trim-v1's entry trims on the late window's pool activity, or None to buy. Found on 646 graduations
     (train 60% / validate 40%): skipping a token with more than 21 buys or 6 sells in +32..+75 s gained +$6.72 / +$22.32
     (2 and 5 rugs skipped); after that, skipping a token whose SOL volume per second in +32..+75 s fell under
@@ -708,6 +742,18 @@ def trim_reason(activity: dict[str, float] | None, *, max_buys: float = 21, max_
     ratio = (activity["vol_32_75"] / 43.0) / (activity["vol_20_32"] / 12.0 + 0.01)
     if ratio < min_volume_ratio:
         return f"volume falling: {ratio:.2f}x its first-window rate (limit {min_volume_ratio:g}x)"
+    if require_snapshot:
+        # 5-minute floors from Jupiter's snapshot at about +30 s: on 516 graduations that passed the checks above,
+        # skipping a token with under 17 buys, 15 traders or 3 sells took 87 tokens (6 rugs, 70 winners) and gained +$6.92
+        # (-$2.58 / -$4.35 of skipped P&L in the earlier / later part); winners per day fell from 151 to 127
+        if not snapshot or any(snapshot.get(k) is None for k in ("buys_5m", "traders_5m", "sells_5m")):
+            return "no Jupiter 5-minute data for the token"
+        if snapshot["buys_5m"] < min_buys_5m:
+            return f"thin trading: {snapshot['buys_5m']:g} buys in 5 min (under {min_buys_5m:g})"
+        if snapshot["traders_5m"] < min_traders_5m:
+            return f"thin trading: {snapshot['traders_5m']:g} traders in 5 min (under {min_traders_5m:g})"
+        if snapshot["sells_5m"] < min_sells_5m:
+            return f"thin trading: {snapshot['sells_5m']:g} sells in 5 min (under {min_sells_5m:g})"
     return None
 
 
@@ -933,6 +979,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         holders = HolderWorker()
     fits = FitGraduations()
     buy_snaps: dict[str, dict[str, Any]] = {}
+    snap_worker = SnapshotWorker() if args.variant == "trim" else None
 
     def snapshot_at_buy(mint: str) -> dict[str, Any]:
         """One Jupiter look per token at the buy, kept for the entry log (empty answers are retried)."""
@@ -959,6 +1006,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                 record_exit(exit_context_path(), agent_id, review)
                 LOGGER.info("%s SELL %s %s %s", tag, review["mint"][:8], review["state"],
                             review["reasons"][-1])
+            if snap_worker is not None:
+                # Jupiter's 5-minute figures at about +30 s, the moment the trim floors were measured at
+                for at_, mint_ in read_graduations(grad_path, now, delay + window):
+                    if now - at_ >= 30:
+                        snap_worker.request(mint_)
             # an early look (holders and trading) at about +10 s on the graduations that fit the profile,
             # so each entry can log how they moved between then and the buy
             for at, mint in read_graduations(grad_path, now, delay):
@@ -993,7 +1045,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                     entry_gate=((lambda m, at=at: trim_reason(
                         pool_activity(m, at), max_buys=_env_float("GRAD_TRIM_MAX_BUYS", 21),
                         max_sells=_env_float("GRAD_TRIM_MAX_SELLS", 6),
-                        min_volume_ratio=_env_float("GRAD_TRIM_MIN_VOLUME_RATIO", 0.75)))
+                        min_volume_ratio=_env_float("GRAD_TRIM_MIN_VOLUME_RATIO", 0.75),
+                        snapshot=snap_worker.get(m), require_snapshot=True,
+                        min_buys_5m=_env_float("GRAD_TRIM_MIN_BUYS_5M", 17),
+                        min_traders_5m=_env_float("GRAD_TRIM_MIN_TRADERS_5M", 15),
+                        min_sells_5m=_env_float("GRAD_TRIM_MIN_SELLS_5M", 3)))
                                  if args.variant == "trim" else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"

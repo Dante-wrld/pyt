@@ -594,3 +594,27 @@ def test_pool_activity_counts_buys_sells_and_volume_per_window(tmp_path):
     assert act["buys_32_75"] == 5.0 and act["sells_32_75"] == 0.0 and act["vol_32_75"] == 5.0
     assert act["vol_20_32"] == 1.0                      # the +1 step into the +32 s tick belongs to the early window
     assert pool_activity("other", g, db_path=db) is None                                     # fewer than 10 updates
+
+
+def test_trim_floors_on_five_minute_trading_need_a_snapshot():
+    from solana_launch_guard.grad_take_shadow import SnapshotWorker, trim_reason
+
+    calm = {"buys_32_75": 8.0, "sells_32_75": 1.0, "vol_20_32": 1.0, "vol_32_75": 4.0}
+    busy_enough = {"buys_5m": 40.0, "traders_5m": 30.0, "sells_5m": 20.0}
+    kw = dict(require_snapshot=True)
+    assert trim_reason(calm, snapshot=busy_enough, **kw) is None
+    assert "no Jupiter 5-minute data" in trim_reason(calm, snapshot={}, **kw)
+    assert "no Jupiter 5-minute data" in trim_reason(calm, snapshot=None, **kw)
+    assert "buys in 5 min" in trim_reason(calm, snapshot={**busy_enough, "buys_5m": 16.0}, **kw)
+    assert trim_reason(calm, snapshot={**busy_enough, "buys_5m": 17.0}, **kw) is None
+    assert "traders in 5 min" in trim_reason(calm, snapshot={**busy_enough, "traders_5m": 14.0}, **kw)
+    assert "sells in 5 min" in trim_reason(calm, snapshot={**busy_enough, "sells_5m": 2.0}, **kw)
+    assert trim_reason(calm, snapshot={}, require_snapshot=False) is None            # the floors are off unless asked for
+    import time
+    worker = SnapshotWorker(fetch=lambda mint: {"buys_5m": 50.0})
+    worker.request("M")
+    for _ in range(50):
+        if worker.get("M"):
+            break
+        time.sleep(0.02)
+    assert worker.get("M") == {"buys_5m": 50.0} and worker.get("other") == {}
