@@ -582,3 +582,29 @@ def test_after_the_cooldown_the_token_can_be_bought_again(tmp_path):
 def test_a_zero_cooldown_is_off(tmp_path):
     book = _cooldown_book(tmp_path, minutes_ago=0)
     assert _reentry(book, 0) is not None
+
+
+def test_require_readings_skips_an_entry_whose_checks_cannot_be_read(book, tmp_path):
+    from solana_launch_guard.wide_fresh_shadow import wide_fresh_cycle
+
+    async def fetch(mints):
+        return {}
+
+    def run(b, *, vol=3.0, rise=1.0, premium=0.0, require):
+        return asyncio.run(wide_fresh_cycle(
+            b, snapshot([momentum()]), policy=momentum_take_policy(ShadowRecoveryPolicy()),
+            decisions=("MOMENTUM BUY",), fetch_quotes=fetch, agent_id=MOMENTUM_TAKE_AGENT_ID, order_usd=10.0,
+            volatility_check=lambda mint: vol, max_volatility_pct=10.0,
+            prior_rise_check=lambda mint: rise, max_prior_rise_pct=5.0,
+            entry_premium_check=lambda mint, price: premium, max_entry_premium_pct=5.0,
+            require_readings=require))
+
+    assert run(book, vol=None, require=True)["entry"] is None            # volatility unreadable: skipped
+    assert run(book, rise=None, require=True)["entry"] is None           # last-minute change unreadable
+    assert run(book, premium=None, require=True)["entry"] is None        # entry premium unreadable
+    assert not book.load()["agents"][MOMENTUM_TAKE_AGENT_ID]["positions"]
+    assert run(book, require=True)["entry"] is not None                  # everything read: bought
+    for i, kwargs in enumerate(({"vol": None}, {"rise": None}, {"premium": None})):
+        other = MomentumTakeCapitalBook(tmp_path / f"o{i}.json")
+        other.initialize(30)
+        assert run(other, require=False, **kwargs)["entry"] is not None   # off: the old behaviour

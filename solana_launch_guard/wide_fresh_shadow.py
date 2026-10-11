@@ -208,6 +208,7 @@ async def wide_fresh_cycle(
     reentry_cooldown_minutes: float = 0.0,
     min_entry_liquidity_usd: float = 0.0,
     liquidity_skip: Callable[[dict[str, Any], float], None] | None = None,
+    require_readings: bool | None = None,
 ) -> dict[str, Any]:
     """Same as wide_shadow.wide_cycle, plus the fresh-setup re-entry gate on
     top of the shared re-entry rule. `agent_id` lets another paper book
@@ -221,6 +222,12 @@ async def wide_fresh_cycle(
     from .strategy_profile import StrategyProfile
 
     at = time.time() if now is None else now
+    # With FRESH_REQUIRE_READINGS=1 (or require_readings=True) an entry whose last-minute change, 30-second
+    # volatility or entry premium could not be read is skipped instead of passed. Of 479 young/momentum
+    # entries (2026-10-10), the 185 with a missing reading rugged 5.4% (avg -4.06%, -$75.04) against 2.0%
+    # (avg -1.13%, -$33.31) for the 294 with all three.
+    if require_readings is None:
+        require_readings = os.getenv("FRESH_REQUIRE_READINGS", "0").strip().lower() in {"1", "true", "yes"}
     fresh, observed = _fresh_board(snapshot, at)
     payload = book.load() or {}
     positions = dict(payload.get("agents", {}).get(agent_id, {})
@@ -325,6 +332,10 @@ async def wide_fresh_cycle(
             kept = []
             for item in ready:
                 rise = prior_rise_check(str(item[0]["mint"]))
+                if rise is None and require_readings:
+                    LOGGER.info("wide-fresh: skipped %s: last-minute change unreadable",
+                                str(item[0]["mint"])[:8])
+                    continue
                 if rise is not None and rise > max_prior_rise_pct:
                     LOGGER.info(
                         "wide-fresh: skipped %s: up %.0f%% over the last minute "
@@ -352,6 +363,10 @@ async def wide_fresh_cycle(
             calm = []
             for item in ready:
                 vol = volatility_check(str(item[0]["mint"]))
+                if vol is None and require_readings:
+                    LOGGER.info("wide-fresh: skipped %s: 30-second volatility unreadable",
+                                str(item[0]["mint"])[:8])
+                    continue
                 if vol is not None and vol >= max_volatility_pct:
                     LOGGER.info(
                         "wide-fresh: skipped %s: 30-second volatility %.1f%% "
@@ -393,6 +408,13 @@ async def wide_fresh_cycle(
                                 "at": datetime.fromtimestamp(at, UTC).isoformat()}
             if entry_premium_check is not None and max_entry_premium_pct > 0:
                 premium = entry_premium_check(str(pick["mint"]), entry_price)
+                if premium is None and require_readings:
+                    LOGGER.info("wide-fresh: skipped %s: entry premium unreadable", str(pick["mint"])[:8])
+                    return {"agent_id": agent_id, "mode": "shadow",
+                            "live_execution": False, "exits": exits, "entry": None,
+                            "skipped_entry": {"mint": pick["mint"], "premium_pct": None},
+                            "daily_realized_pnl_usd": daily,
+                            "at": datetime.fromtimestamp(at, UTC).isoformat()}
                 if premium is not None and premium > max_entry_premium_pct:
                     LOGGER.info(
                         "wide-fresh: skipped %s: entry price is %.1f%% above its "
