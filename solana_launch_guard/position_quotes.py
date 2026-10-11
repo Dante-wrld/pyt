@@ -53,6 +53,7 @@ BOOKS = (
     ("GRAD_FILTER_BOOK_PATH", "launch_guard_grad_filter_capital.json"),
     ("GRAD_LATE_BOOK_PATH", "launch_guard_grad_late_capital.json"),
     ("GRAD_COMBO_BOOK_PATH", "launch_guard_grad_combo_capital.json"),
+    ("GRAD_TRIM_BOOK_PATH", "launch_guard_grad_trim_capital.json"),
     ("AGENT_CAPITAL_PATH", "launch_guard_agent_capital.json"),
     ("SWING_BOOK_PATH", "launch_guard_swing_capital.json"),
 )

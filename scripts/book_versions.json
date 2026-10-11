@@ -35,5 +35,9 @@
   "old-swing-v1": {
     "since": "2026-10-10T20:31:42",
     "label": "calm-token rule, 10-10 13:32"
+  },
+  "grad-trim-v1": {
+    "since": "2026-10-11T00:00:00",
+    "label": "75 s buy + busy trim + falling-volume check, plain exit"
   }
 }

@@ -137,6 +137,16 @@ class GradComboCapitalBook(CapitalBook):
     )
 
 
+GRAD_TRIM_AGENT_ID = "grad-trim-v1"
+DEFAULT_GRAD_TRIM_BOOK = "launch_guard_grad_trim_capital.json"
+
+
+class GradTrimCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIM_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 # variant -> (agent id, capital book class, book path env, default book path)
 VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "take": (GRAD_TAKE_AGENT_ID, GradTakeCapitalBook, "GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK),
@@ -145,8 +155,9 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "filter": (GRAD_FILTER_AGENT_ID, GradFilterCapitalBook, "GRAD_FILTER_BOOK_PATH", DEFAULT_GRAD_FILTER_BOOK),
     "late": (GRAD_LATE_AGENT_ID, GradLateCapitalBook, "GRAD_LATE_BOOK_PATH", DEFAULT_GRAD_LATE_BOOK),
     "combo": (GRAD_COMBO_AGENT_ID, GradComboCapitalBook, "GRAD_COMBO_BOOK_PATH", DEFAULT_GRAD_COMBO_BOOK),
+    "trim": (GRAD_TRIM_AGENT_ID, GradTrimCapitalBook, "GRAD_TRIM_BOOK_PATH", DEFAULT_GRAD_TRIM_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -394,7 +405,7 @@ def try_entry(
     agent_id: str = GRAD_TAKE_AGENT_ID, prior_fits: int = 0, max_prior_fits: int | None = None,
     min_pool_ticks: int | None = None, pool_ticks_of: Callable[[str, float], int | None] | None = None,
     max_pool_ticks: int | None = None, require_pool_data: bool = False,
-    window_label: str = "in the 12 s before the buy",
+    window_label: str = "in the 12 s before the buy", entry_gate: Callable[[str], str | None] | None = None,
     price_check: Callable[[str, float, float], str | None] | None = None,
     ref_price_of: Callable[[str], float | None] | None = None, max_drop_since_ref_pct: float = 3.0,
 ) -> tuple[str, dict[str, Any] | None]:
@@ -449,6 +460,10 @@ def try_entry(
                      min_liquidity_usd)
         return "skip", {"reason": f"pool ${liquidity:,.0f} under the ${min_liquidity_usd:,.0f} floor",
                         "quiet": False}
+    if entry_gate is not None:
+        gated = entry_gate(mint)
+        if gated:
+            return "skip", {"reason": gated, "quiet": False}
     if (min_pool_ticks is not None or max_pool_ticks is not None) and pool_ticks_of is not None:
         ticks = pool_ticks_of(mint, now)
         if require_pool_data and not ticks:
@@ -637,6 +652,65 @@ def price_near(fast_db: str | Path, mint: str, at: float, within: float = 8.0) -
     return float(row[0]) if row and row[0] and row[0] > 0 else None
 
 
+def pool_activity(mint: str, graduated_at: float, *, db_path: str | Path | None = None,
+                  max_stale_seconds: float = 90.0) -> dict[str, float] | None:
+    """Swap counts and SOL volume from the pool recorder's reserve updates: buys and sells (a reserve step of
+    +/-0.05 SOL or more) between +32 s and +75 s after graduation, and the SOL traded in +20..+32 s and +32..+75 s.
+    None when the recorder looks down or saw fewer than 10 updates for the token in +20..+75 s."""
+    path = Path(db_path or POOL_TICKS_DB)
+    try:
+        written = max((f.stat().st_mtime for f in (path, Path(f"{path}-wal")) if f.exists()), default=0.0)
+        if time.time() - written > max_stale_seconds:
+            return None
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            ticks = connection.execute(
+                "SELECT at, quote_reserve FROM pool_ticks WHERE mint=? AND at BETWEEN ? AND ? ORDER BY at",
+                (mint, graduated_at + 20, graduated_at + 75)).fetchall()
+        finally:
+            connection.close()
+    except (OSError, sqlite3.Error):
+        return None
+    if len(ticks) < 10:
+        return None
+
+    def window(a: float, b: float) -> tuple[int, int, float]:
+        points = [t for t in ticks if graduated_at + a <= t[0] <= graduated_at + b]
+        buys = sells = 0
+        volume = 0.0
+        for (_, q0), (_, q1) in zip(points, points[1:]):
+            step = q1 - q0
+            if step > 0.05:
+                buys += 1
+                volume += step
+            elif step < -0.05:
+                sells += 1
+                volume -= step
+        return buys, sells, volume
+
+    _, _, early = window(20, 32)
+    buys, sells, late = window(32, 75)
+    return {"buys_32_75": float(buys), "sells_32_75": float(sells), "vol_20_32": early, "vol_32_75": late}
+
+
+def trim_reason(activity: dict[str, float] | None, *, max_buys: float = 21, max_sells: float = 6,
+                min_volume_ratio: float = 0.75) -> str | None:
+    """grad-trim-v1's entry trims on the late window's pool activity, or None to buy. Found on 646 graduations
+    (train 60% / validate 40%): skipping a token with more than 21 buys or 6 sells in +32..+75 s gained +$6.72 / +$22.32
+    (2 and 5 rugs skipped); after that, skipping a token whose SOL volume per second in +32..+75 s fell under
+    0.75x its +20..+32 s rate gained +$7.66 / +$8.45 (4 and 5 rugs skipped)."""
+    if activity is None:
+        return "no pool data to measure the late window"
+    if activity["buys_32_75"] > max_buys:
+        return f"busy: {activity['buys_32_75']:.0f} buys between 32 s and 75 s (limit {max_buys:g})"
+    if activity["sells_32_75"] > max_sells:
+        return f"busy: {activity['sells_32_75']:.0f} sells between 32 s and 75 s (limit {max_sells:g})"
+    ratio = (activity["vol_32_75"] / 43.0) / (activity["vol_20_32"] / 12.0 + 0.01)
+    if ratio < min_volume_ratio:
+        return f"volume falling: {ratio:.2f}x its first-window rate (limit {min_volume_ratio:g}x)"
+    return None
+
+
 def _ratio(part: Any, whole: Any) -> float | None:
     try:
         return round(float(part) / float(whole), 3) if whole and float(whole) > 0 else None
@@ -796,10 +870,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo")
+    late_entry = args.variant in ("late", "combo", "trim")
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
-           "late": "GRAD-LATE", "combo": "GRAD-COMBO"}.get(args.variant, "GRAD-TAKE")
+           "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
     two_peak = None
     if two_peak_enabled(args.variant):
@@ -916,6 +990,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                     min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final,
                     agent_id=agent_id, prior_fits=fits.prior(mint, at), max_prior_fits=max_prior_fits,
                     min_pool_ticks=min_pool_ticks, max_pool_ticks=max_pool_ticks,
+                    entry_gate=((lambda m, at=at: trim_reason(
+                        pool_activity(m, at), max_buys=_env_float("GRAD_TRIM_MAX_BUYS", 21),
+                        max_sells=_env_float("GRAD_TRIM_MAX_SELLS", 6),
+                        min_volume_ratio=_env_float("GRAD_TRIM_MIN_VOLUME_RATIO", 0.75)))
+                                 if args.variant == "trim" else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
                                   else "in the 12 s before the buy"),

@@ -555,3 +555,42 @@ def test_the_combo_exits_like_the_late_book_unless_told_otherwise(monkeypatch):
     assert two_peak_enabled("combo") is True
     monkeypatch.setenv("GRAD_FILTER_TWO_PEAK", "0")
     assert two_peak_enabled("filter") is False
+
+
+def test_trim_reasons_busy_window_falling_volume_and_no_data():
+    from solana_launch_guard.grad_take_shadow import trim_reason
+
+    calm = {"buys_32_75": 8.0, "sells_32_75": 1.0, "vol_20_32": 1.0, "vol_32_75": 4.0}   # 4/43 vs 1/12: about 1.0x
+    assert trim_reason(calm) is None
+    assert "no pool data" in trim_reason(None)
+    assert "buys" in trim_reason({**calm, "buys_32_75": 22.0})                              # more than 21 buys
+    assert trim_reason({**calm, "buys_32_75": 21.0}) is None                                # 21 is allowed
+    assert "sells" in trim_reason({**calm, "sells_32_75": 7.0})
+    assert "volume falling" in trim_reason({**calm, "vol_32_75": 1.0})                      # 1/43 vs 1/12 = 0.28x
+
+
+def test_pool_activity_counts_buys_sells_and_volume_per_window(tmp_path):
+    import sqlite3
+    import time
+
+    from solana_launch_guard.grad_take_shadow import pool_activity
+
+    db = tmp_path / "t.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
+    g = time.time() - 80
+    reserve = 100.0
+    rows = []
+    for i in range(30):                           # one tick a second from +20 s: a buy of 1 SOL every third second after +32 s
+        t = g + 20 + i
+        if i >= 12 and i % 3 == 0:
+            reserve += 1.0
+        if i == 40:
+            reserve -= 1.0
+        rows.append((t, "M", 1, 1, reserve, 1))
+    c.executemany("INSERT INTO pool_ticks VALUES (?, ?, ?, ?, ?, ?)", rows)
+    c.commit(); c.close()
+    act = pool_activity("M", g, db_path=db)
+    assert act["buys_32_75"] == 5.0 and act["sells_32_75"] == 0.0 and act["vol_32_75"] == 5.0
+    assert act["vol_20_32"] == 1.0                      # the +1 step into the +32 s tick belongs to the early window
+    assert pool_activity("other", g, db_path=db) is None                                     # fewer than 10 updates
