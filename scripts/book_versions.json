@@ -39,5 +39,9 @@
   "grad-trimlite-v1": {
     "since": "2026-10-11T19:40:20",
     "label": "trim v1 rules: busy trim + falling-volume check, no 5-minute floors"
+  },
+  "grad-trimbig-v1": {
+    "since": "2026-10-11T21:17:13",
+    "label": "trimlite entries + take at +10% (-1% stop)"
   }
 }

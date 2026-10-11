@@ -32,6 +32,7 @@ BOOKS = [("momentum-take-v1", "launch_guard_momentum_take_capital.json", 10),
          ("grad-late-v1", "launch_guard_grad_late_capital.json", 10),
          ("grad-trim-v1", "launch_guard_grad_trim_capital.json", 10),
          ("grad-trimlite-v1", "launch_guard_grad_trimlite_capital.json", 10),
+         ("grad-trimbig-v1", "launch_guard_grad_trimbig_capital.json", 10),
          ]
 VERSIONS = {k: v for k, v in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "book_versions.json"))).items()
             if not k.startswith("_")}
@@ -40,10 +41,10 @@ alerts, topups = [], []
 
 procs = int(subprocess.run("pgrep -f '[s]olana_launch_guard|[c]oin_tracker.py' | wc -l",
                            shell=True, capture_output=True, text=True).stdout.strip() or 0)
-if procs != 20:
-    alerts.append(f"{procs}/20 processes running")
+if procs != 21:
+    alerts.append(f"{procs}/21 processes running")
 tb = []
-for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "grad_late_shadow", "grad_trim_shadow", "grad_trimlite_shadow", "graduation_crosscheck", "pool_ticks", "older_tokens",
+for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "grad_late_shadow", "grad_trim_shadow", "grad_trimlite_shadow", "grad_trimbig_shadow", "graduation_crosscheck", "pool_ticks", "older_tokens",
              "fast_prices", "eval_tracker"):
     try:
         lines = open(f"{name}.log", errors="ignore").readlines()[-300:]
@@ -111,13 +112,13 @@ for name, path, per_buy in BOOKS:
     if opn == 0 and cash < per_buy and name != "swing-v1":
         topups.append(f"{name} cash ${cash:.2f} below the ${per_buy} per-buy size with nothing open")
 
-print(f"STATUS {dt.datetime.now().strftime('%a %H:%M')} | procs {procs}/20 | feed disconnects since 15:39 restart {disc} | graduations logged {grad}")
+print(f"STATUS {dt.datetime.now().strftime('%a %H:%M')} | procs {procs}/21 | feed disconnects since 15:39 restart {disc} | graduations logged {grad}")
 print(f"coin_tracker ({stamp}): {split}")
 print("\n".join(rows))
 tot = split.split("total ")[-1] if split else "?"
 health = "OK" if not alerts else "ALERT"
-print(f"PUSH: {health} {dt.datetime.now().strftime('%H:%M')} total P&L {tot} | last 2h: {' '.join(push_books)} | {procs}/20 up | grad {grad}"[:195])
-print(f"LOG: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} | scheduled phone report | {health} procs {procs}/20 feed disconnects {disc} graduations {grad} | {split} | " + " ; ".join(r.split(' | ')[0] for r in rows))
+print(f"PUSH: {health} {dt.datetime.now().strftime('%H:%M')} total P&L {tot} | last 2h: {' '.join(push_books)} | {procs}/21 up | grad {grad}"[:195])
+print(f"LOG: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} | scheduled phone report | {health} procs {procs}/21 feed disconnects {disc} graduations {grad} | {split} | " + " ; ".join(r.split(' | ')[0] for r in rows))
 for a in alerts:
     print("ALERT:", a)
 for t_ in topups:

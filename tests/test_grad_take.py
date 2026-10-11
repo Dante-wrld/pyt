@@ -626,3 +626,9 @@ def test_trimlite_is_registered_and_has_no_snapshot_floors():
     assert VARIANTS["trimlite"][0] == GRAD_TRIMLITE_AGENT_ID and "trimlite" in UNLIMITED_VARIANTS
     calm = {"buys_32_75": 8.0, "sells_32_75": 1.0, "vol_20_32": 1.0, "vol_32_75": 4.0}
     assert trim_reason(calm, snapshot=None, require_snapshot=False) is None           # no floors for trimlite
+
+
+def test_trimbig_is_registered():
+    from solana_launch_guard.grad_take_shadow import GRAD_TRIMBIG_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS
+
+    assert VARIANTS["trimbig"][0] == GRAD_TRIMBIG_AGENT_ID and "trimbig" in UNLIMITED_VARIANTS
