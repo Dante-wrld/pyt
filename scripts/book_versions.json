@@ -41,7 +41,7 @@
     "label": "trim v1 rules: busy trim + falling-volume check, no 5-minute floors"
   },
   "grad-trimbig-v1": {
-    "since": "2026-10-11T21:17:13",
-    "label": "trimlite entries + take at +10% (-1% stop)"
+    "since": "2026-10-11T21:45:49",
+    "label": "v2: trimlite entries, +10% take only on the high-mover signature (pool growth >=1.4% and 5-min sells >=50), +5% otherwise"
   }
 }
