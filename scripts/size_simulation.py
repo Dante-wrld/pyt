@@ -55,6 +55,7 @@ BOOKS = [
     ("grad-shadow-v1", "launch_guard_grad_shadow_capital.json", 10, False),
     ("grad-filter-v1", "launch_guard_grad_filter_capital.json", 10, False),
     ("grad-late-v1", "launch_guard_grad_late_capital.json", 10, False),
+    ("grad-combo-v1", "launch_guard_grad_combo_capital.json", 10, False),
 ]
 
 

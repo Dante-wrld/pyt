@@ -127,6 +127,16 @@ class GradLateCapitalBook(CapitalBook):
     )
 
 
+GRAD_COMBO_AGENT_ID = "grad-combo-v1"
+DEFAULT_GRAD_COMBO_BOOK = "launch_guard_grad_combo_capital.json"
+
+
+class GradComboCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_COMBO_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 # variant -> (agent id, capital book class, book path env, default book path)
 VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "take": (GRAD_TAKE_AGENT_ID, GradTakeCapitalBook, "GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK),
@@ -134,8 +144,9 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "shadow": (GRAD_SHADOW_AGENT_ID, GradShadowCapitalBook, "GRAD_SHADOW_BOOK_PATH", DEFAULT_GRAD_SHADOW_BOOK),
     "filter": (GRAD_FILTER_AGENT_ID, GradFilterCapitalBook, "GRAD_FILTER_BOOK_PATH", DEFAULT_GRAD_FILTER_BOOK),
     "late": (GRAD_LATE_AGENT_ID, GradLateCapitalBook, "GRAD_LATE_BOOK_PATH", DEFAULT_GRAD_LATE_BOOK),
+    "combo": (GRAD_COMBO_AGENT_ID, GradComboCapitalBook, "GRAD_COMBO_BOOK_PATH", DEFAULT_GRAD_COMBO_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -753,12 +764,16 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
     max_prior_fits = (int(_env_float("GRAD_SOLO_MAX_PRIOR_FITS", 0))
                       if args.variant == "solo" else None)
-    min_pool_ticks = int(_env_float("GRAD_FILTER_MIN_POOL_TICKS", 10)) if args.variant == "filter" else None
+    # grad-combo-v1 stacks every grad filter: the late buy with its health screen, the pool-updates rule
+    # (counted over the same 12 s as at the normal entry time) and the two-peak exit
+    min_pool_ticks = (int(_env_float("GRAD_FILTER_MIN_POOL_TICKS", 10))
+                      if args.variant in ("filter", "combo") else None)
+    late_entry = args.variant in ("late", "combo")
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
-           "late": "GRAD-LATE"}.get(args.variant, "GRAD-TAKE")
+           "late": "GRAD-LATE", "combo": "GRAD-COMBO"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
     two_peak = None
-    if args.variant == "filter" and _env_float("GRAD_FILTER_TWO_PEAK", 1.0) > 0:
+    if args.variant in ("filter", "combo") and _env_float("GRAD_FILTER_TWO_PEAK", 1.0) > 0:
         two_peak = TwoPeak(take=policy.early_take_pct, band=_env_float("GRAD_FILTER_BAND_PCT", 5.5),
                            target=_env_float("GRAD_FILTER_TARGET_PCT", 8.0),
                            keep=_env_float("GRAD_FILTER_KEEP_PEAK", 0.8))
@@ -772,7 +787,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     delay = _env_float("GRAD_TAKE_ENTRY_DELAY_SECONDS", 30.0)
     window = _env_float("GRAD_TAKE_ENTRY_WINDOW_SECONDS", 90.0)
     normal_delay = delay
-    if args.variant == "late":
+    if late_entry:
         delay = _env_float("GRAD_LATE_ENTRY_DELAY_SECONDS", 90.0)
         window = _env_float("GRAD_LATE_ENTRY_WINDOW_SECONDS", 60.0)
     min_liquidity = _env_float("GRAD_TAKE_MIN_LIQUIDITY_USD", 20000.0)
@@ -871,10 +886,12 @@ def main(argv: Sequence[str] | None = None) -> None:
                     min_liquidity_usd=min_liquidity, max_graduation_age_s=max_grad_age,
                     min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final,
                     agent_id=agent_id, prior_fits=fits.prior(mint, at), max_prior_fits=max_prior_fits,
-                    min_pool_ticks=min_pool_ticks, pool_ticks_of=pool_tick_count,
+                    min_pool_ticks=min_pool_ticks,
+                    pool_ticks_of=((lambda m, _now, at=at: pool_tick_count(m, at + normal_delay + 2))
+                                   if args.variant == "combo" else pool_tick_count),
                     price_check=price_check,
                     ref_price_of=((lambda m, at=at: price_near(FAST_PRICES_DB, m, at + normal_delay))
-                                  if args.variant == "late" else None),
+                                  if late_entry else None),
                     max_drop_since_ref_pct=_env_float("GRAD_LATE_MAX_DROP_PCT", 3.0))
                 if outcome == "wait":
                     continue

@@ -487,3 +487,25 @@ def test_price_near_picks_the_closest_reading_within_range(tmp_path):
     c.commit(); c.close()
     assert price_near(db, "M", 105.0) == 1.1 and price_near(db, "M", 125.0) is None
     assert price_near(tmp_path / "none.db", "M", 105.0) is None
+
+
+def test_combo_variant_is_registered_and_stacks_the_filters(tmp_path):
+    from solana_launch_guard.grad_take_shadow import (
+        GRAD_COMBO_AGENT_ID,
+        UNLIMITED_VARIANTS,
+        VARIANTS,
+        GradComboCapitalBook,
+    )
+
+    assert VARIANTS["combo"][0] == GRAD_COMBO_AGENT_ID and "combo" in UNLIMITED_VARIANTS
+    book = GradComboCapitalBook(tmp_path / "combo.json")
+    book.initialize(100_000)
+    common = dict(agent_id=GRAD_COMBO_AGENT_ID, max_open=60, min_pool_ticks=10, ref_price_of=lambda m: 1.0,
+                  price_check=lambda m, p, n: None)
+    # healthy since the normal entry time, but too quiet in the first seconds: the pool-updates rule skips it
+    outcome, detail = _enter(book, pool_ticks_of=lambda m, now: 4, **common)
+    assert outcome == "skip" and "4 pool updates" in detail["reason"]
+    # busy enough but already down 9% since the normal entry time: the late screen skips it
+    outcome, detail = _enter(book, pool_ticks_of=lambda m, now: 30, **{**common, "ref_price_of": lambda m: 1.10})
+    assert outcome == "skip" and "since the normal entry time" in detail["reason"]
+    assert _enter(book, pool_ticks_of=lambda m, now: 30, **common)[0] == "bought"
