@@ -23,7 +23,7 @@ LOCAL_OFFSET_H = -7
 
 def trades(path: str, agent: str, since: str) -> dict[str, dict]:
     book = json.loads((ROOT / path).read_text())["agents"][agent]
-    return {t["mint"][:8]: t for t in book["completed_trades"] if t["opened_at"][:19] >= since}
+    return {t["mint"][:8]: t for t in book.get("completed_trades", []) if t["opened_at"][:19] >= since}
 
 
 def combo_skips(since_epoch: float) -> dict[str, str]:
