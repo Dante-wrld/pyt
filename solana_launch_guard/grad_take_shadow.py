@@ -342,6 +342,17 @@ def two_peak_exit(held: dict[str, Any], rule: TwoPeak) -> str | None:
     return None
 
 
+def two_peak_enabled(variant: str) -> bool:
+    """Whether a variant uses the two-peak exit. grad-filter-v1 has it on unless GRAD_FILTER_TWO_PEAK=0;
+    grad-combo-v1 has it off unless GRAD_COMBO_TWO_PEAK=1, so by default the combo exits exactly like
+    grad-late-v1 and the churn cap is the only difference between them; the other variants never use it."""
+    if variant == "filter":
+        return _env_float("GRAD_FILTER_TWO_PEAK", 1.0) > 0
+    if variant == "combo":
+        return _env_float("GRAD_COMBO_TWO_PEAK", 0.0) > 0
+    return False
+
+
 def close_due_positions(book: CapitalBook, prices: dict[str, float], policy: ShadowRecoveryPolicy,
                         *, order_usd: float, cost_pct: float, now: float,
                         agent_id: str = GRAD_TAKE_AGENT_ID,
@@ -791,9 +802,7 @@ def main(argv: Sequence[str] | None = None) -> None:
            "late": "GRAD-LATE", "combo": "GRAD-COMBO"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
     two_peak = None
-    two_peak_on = (_env_float("GRAD_FILTER_TWO_PEAK", 1.0) > 0 if args.variant == "filter"
-                   else _env_float("GRAD_COMBO_TWO_PEAK", 1.0) > 0 if args.variant == "combo" else False)
-    if two_peak_on:
+    if two_peak_enabled(args.variant):
         two_peak = TwoPeak(take=policy.early_take_pct, band=_env_float("GRAD_FILTER_BAND_PCT", 5.5),
                            target=_env_float("GRAD_FILTER_TARGET_PCT", 8.0),
                            keep=_env_float("GRAD_FILTER_KEEP_PEAK", 0.8))

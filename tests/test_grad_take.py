@@ -541,3 +541,17 @@ def test_the_combo_needs_a_pool_measurement_and_names_its_window(tmp_path):
     outcome, detail = _enter(book, pool_ticks_of=lambda m, now: 90, **common)
     assert outcome == "skip" and "between 20 s and 32 s after graduation" in detail["reason"]
     assert _enter(book, pool_ticks_of=lambda m, now: 25, **common)[0] == "bought"
+
+
+def test_the_combo_exits_like_the_late_book_unless_told_otherwise(monkeypatch):
+    from solana_launch_guard.grad_take_shadow import two_peak_enabled
+
+    for key in ("GRAD_COMBO_TWO_PEAK", "GRAD_FILTER_TWO_PEAK"):
+        monkeypatch.delenv(key, raising=False)
+    assert two_peak_enabled("combo") is False                 # default: the plain exit, same as grad-late-v1
+    assert two_peak_enabled("late") is False and two_peak_enabled("shadow") is False
+    assert two_peak_enabled("filter") is True                 # the filter keeps its two-peak exit
+    monkeypatch.setenv("GRAD_COMBO_TWO_PEAK", "1")
+    assert two_peak_enabled("combo") is True
+    monkeypatch.setenv("GRAD_FILTER_TWO_PEAK", "0")
+    assert two_peak_enabled("filter") is False
