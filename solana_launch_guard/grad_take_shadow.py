@@ -147,6 +147,16 @@ class GradTrimCapitalBook(CapitalBook):
     )
 
 
+GRAD_TRIMLITE_AGENT_ID = "grad-trimlite-v1"
+DEFAULT_GRAD_TRIMLITE_BOOK = "launch_guard_grad_trimlite_capital.json"
+
+
+class GradTrimLiteCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIMLITE_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 # variant -> (agent id, capital book class, book path env, default book path)
 VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "take": (GRAD_TAKE_AGENT_ID, GradTakeCapitalBook, "GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK),
@@ -156,8 +166,9 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "late": (GRAD_LATE_AGENT_ID, GradLateCapitalBook, "GRAD_LATE_BOOK_PATH", DEFAULT_GRAD_LATE_BOOK),
     "combo": (GRAD_COMBO_AGENT_ID, GradComboCapitalBook, "GRAD_COMBO_BOOK_PATH", DEFAULT_GRAD_COMBO_BOOK),
     "trim": (GRAD_TRIM_AGENT_ID, GradTrimCapitalBook, "GRAD_TRIM_BOOK_PATH", DEFAULT_GRAD_TRIM_BOOK),
+    "trimlite": (GRAD_TRIMLITE_AGENT_ID, GradTrimLiteCapitalBook, "GRAD_TRIMLITE_BOOK_PATH", DEFAULT_GRAD_TRIMLITE_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -916,10 +927,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim")
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite")
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
-           "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM"}.get(args.variant, "GRAD-TAKE")
+           "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
+           "trimlite": "GRAD-TRIMLITE"}.get(args.variant, "GRAD-TAKE")
     policy = grad_take_policy()
     two_peak = None
     if two_peak_enabled(args.variant):
@@ -1046,11 +1058,12 @@ def main(argv: Sequence[str] | None = None) -> None:
                         pool_activity(m, at), max_buys=_env_float("GRAD_TRIM_MAX_BUYS", 21),
                         max_sells=_env_float("GRAD_TRIM_MAX_SELLS", 6),
                         min_volume_ratio=_env_float("GRAD_TRIM_MIN_VOLUME_RATIO", 0.75),
-                        snapshot=snap_worker.get(m), require_snapshot=True,
+                        snapshot=snap_worker.get(m) if snap_worker is not None else None,
+                        require_snapshot=args.variant == "trim",
                         min_buys_5m=_env_float("GRAD_TRIM_MIN_BUYS_5M", 17),
                         min_traders_5m=_env_float("GRAD_TRIM_MIN_TRADERS_5M", 15),
                         min_sells_5m=_env_float("GRAD_TRIM_MIN_SELLS_5M", 3)))
-                                 if args.variant == "trim" else None),
+                                 if args.variant in ("trim", "trimlite") else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
                                   else "in the 12 s before the buy"),

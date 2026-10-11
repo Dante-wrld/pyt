@@ -618,3 +618,11 @@ def test_trim_floors_on_five_minute_trading_need_a_snapshot():
             break
         time.sleep(0.02)
     assert worker.get("M") == {"buys_5m": 50.0} and worker.get("other") == {}
+
+
+def test_trimlite_is_registered_and_has_no_snapshot_floors():
+    from solana_launch_guard.grad_take_shadow import GRAD_TRIMLITE_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, trim_reason
+
+    assert VARIANTS["trimlite"][0] == GRAD_TRIMLITE_AGENT_ID and "trimlite" in UNLIMITED_VARIANTS
+    calm = {"buys_32_75": 8.0, "sells_32_75": 1.0, "vol_20_32": 1.0, "vol_32_75": 4.0}
+    assert trim_reason(calm, snapshot=None, require_snapshot=False) is None           # no floors for trimlite

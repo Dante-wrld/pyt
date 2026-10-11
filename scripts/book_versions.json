@@ -39,5 +39,9 @@
   "grad-trim-v1": {
     "since": "2026-10-11T18:23:41",
     "label": "v2: + 5-minute trading floors (after 51 trades of v1: +$15.22)"
+  },
+  "grad-trimlite-v1": {
+    "since": "2026-10-11T19:40:20",
+    "label": "trim v1 rules: busy trim + falling-volume check, no 5-minute floors"
   }
 }
