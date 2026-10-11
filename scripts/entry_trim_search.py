@@ -93,7 +93,7 @@ def build():
                   "hf_top1_pct", "hf_top10_pct", "organic_buy_share_5m"):
             if isinstance(c.get(k), (int, float)):
                 feat[k] = float(c[k])
-        rows.append({"g": g, "feat": feat, "pnl": plain(r, ent, 5, 1) / 10})
+        rows.append({"g": g, "feat": feat, "pnl": plain(r, ent, 5, 1) / 10, "path": r, "entry": ent})
     return sorted(rows, key=lambda x: x["g"])
 
 
