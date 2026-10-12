@@ -66,3 +66,27 @@ def test_the_replay_sees_take_stop_and_drain():
     pull = [(0.0, 1.0, 80.0), (0.5, 1.0, 85.0), (1.0, 1.001, 77.0)]       # SOL out, price flat
     assert replay.replay(pull, 0.0)[2] != "drain" and replay.replay(pull, 0.0, drain=8)[2] == "drain"
     assert replay.replay([(0.0, 1.0, 80.0)], 0.0) is None
+
+
+def test_vaults_come_from_the_migration_transaction():
+    from solana_launch_guard.pool_ticks import WSOL_MINT, vaults_from_migration
+
+    tx = {"transaction": {"message": {"accountKeys": [{"pubkey": "CREATOR", "signer": True}, "TOKENVAULT", "SOLVAULT", "OTHERATA"]}},
+          "meta": {"postTokenBalances": [
+              {"accountIndex": 1, "mint": "M", "owner": "POOL", "uiTokenAmount": {"uiAmount": 207_000_000}},
+              {"accountIndex": 2, "mint": WSOL_MINT, "owner": "POOL", "uiTokenAmount": {"uiAmount": 85.0}},
+              {"accountIndex": 3, "mint": "M", "owner": "CREATOR", "uiTokenAmount": {"uiAmount": 793_000_000}}]}}
+    assert vaults_from_migration(tx, "M") == ("POOL", "TOKENVAULT", "SOLVAULT")
+    assert vaults_from_migration(tx, "OTHER") is None                       # not this token
+    assert vaults_from_migration({}, "M") is None
+
+
+def test_the_migration_signature_is_read_from_the_graduation_log(tmp_path):
+    import json
+
+    from solana_launch_guard.pool_ticks import migration_signature
+
+    log = tmp_path / "g.jsonl"
+    log.write_text(json.dumps({"mint": "A", "signature": "sigA"}) + "\n" + json.dumps({"mint": "B", "signature": "sigB"}) + "\n")
+    assert migration_signature(str(log), "B") == "sigB" and migration_signature(str(log), "C") is None
+    assert migration_signature(str(tmp_path / "missing"), "A") is None

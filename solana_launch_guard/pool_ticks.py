@@ -130,6 +130,66 @@ def _json(url: str, ctx: ssl.SSLContext) -> Any:
         return json.loads(response.read().decode("utf-8"))
 
 
+def vaults_from_migration(tx: dict[str, Any], mint: str) -> tuple[str, str, str] | None:
+    """(pool, token vault, SOL vault) read from the migration transaction itself: the owner that holds both the
+    token and wrapped SOL after it. Works a second or two after graduation, before Jupiter lists the pool."""
+    meta = tx.get("meta") or {}
+    keys = [k["pubkey"] if isinstance(k, dict) else k for k in (tx.get("transaction") or {}).get("message", {}).get("accountKeys", [])]
+    token_side: dict[str, str] = {}
+    sol_side: dict[str, tuple[float, str]] = {}
+    for balance in meta.get("postTokenBalances", []):
+        owner, index = balance.get("owner"), balance.get("accountIndex")
+        if not owner or index is None or index >= len(keys):
+            continue
+        if balance.get("mint") == mint:
+            token_side.setdefault(owner, keys[index])
+        elif balance.get("mint") == WSOL_MINT:
+            amount = float((balance.get("uiTokenAmount") or {}).get("uiAmount") or 0)
+            if owner not in sol_side or amount > sol_side[owner][0]:
+                sol_side[owner] = (amount, keys[index])
+    both = [(sol_side[o][0], o) for o in token_side if o in sol_side]
+    if not both:
+        return None
+    _, pool = max(both)
+    return pool, token_side[pool], sol_side[pool][1]
+
+
+def migration_signature(grad_path: str, mint: str) -> str | None:
+    """The migration transaction's signature from the graduation log (newest lines first)."""
+    try:
+        with open(grad_path, "rb") as handle:
+            handle.seek(0, 2)
+            handle.seek(max(0, handle.tell() - 200_000))
+            lines = handle.read().decode("utf-8", errors="ignore").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if mint in line:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("mint") == mint and row.get("signature"):
+                return str(row["signature"])
+    return None
+
+
+def resolve_vaults_early(mint: str, grad_path: str, rpc: Any) -> tuple[str, str, str] | None:
+    """The vaults from the migration transaction at 'confirmed' commitment, or None if it is not readable yet."""
+    signature = migration_signature(grad_path, mint)
+    if not signature:
+        return None
+    try:
+        result, error = rpc._call("getTransaction", [signature, {  # noqa: SLF001
+            "encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 0}])
+    except Exception as exc:  # noqa: BLE001 - try again next round
+        LOGGER.info("pool ticks: migration of %s not readable yet: %s", mint[:8], exc)
+        return None
+    if error or not result:
+        return None
+    return vaults_from_migration(result, mint)
+
+
 def resolve_vaults(mint: str, rpc: Any, ctx: ssl.SSLContext) -> tuple[str, str, str] | None:
     """(pool, token vault, SOL vault) for a graduated token, or None if not found yet."""
     try:
@@ -163,7 +223,7 @@ async def run(store: TickStore, *, ws_url: str, rpc: Any, index: CreateIndex, gr
     while True:
         try:
             async with websockets.connect(ws_url, ssl=ctx, max_size=2**22, ping_interval=20) as ws:
-                LOGGER.warning("pool ticks: connected to %s", ws_url)
+                LOGGER.warning("pool ticks: connected to %s", ws_url.split("?")[0])   # never log the api-key query string
                 request_id = 0
                 pending: dict[int, tuple[str, str]] = {}  # request id -> (mint, "base"|"quote")
                 subs: dict[int, tuple[str, str]] = {}     # subscription id -> (mint, side)
@@ -188,9 +248,11 @@ async def run(store: TickStore, *, ws_url: str, rpc: Any, index: CreateIndex, gr
                             if mint not in vaults:
                                 if now < next_try.get(mint, 0.0):
                                     continue
-                                found = await asyncio.to_thread(resolve_vaults, mint, rpc, ctx)
+                                found = await asyncio.to_thread(resolve_vaults_early, mint, grad_path, rpc)
                                 if found is None:
-                                    next_try[mint] = now + 10.0   # Jupiter may not list the pool yet
+                                    found = await asyncio.to_thread(resolve_vaults, mint, rpc, ctx)
+                                if found is None:
+                                    next_try[mint] = now + 2.0    # the migration or Jupiter's listing may not be ready yet
                                     continue
                                 vaults[mint] = found
                             by_mint[mint] = []
