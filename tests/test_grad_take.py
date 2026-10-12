@@ -671,3 +671,50 @@ def test_select_take_flat_gives_every_token_the_big_take():
     assert select_take(None, None, small=5.0, big=7.0, flat=True) == (7.0, False)
     assert select_take({"pool_growth_pct": 9.0}, {"sells_5m": 400}, small=5.0, big=7.0, flat=True) == (7.0, False)
     assert select_take(None, None, small=5.0, big=7.0) == (5.0, False)
+
+
+def test_runner_only_takes_slow_or_unrecorded_graduations(tmp_path):
+    from solana_launch_guard.grad_take_shadow import runner_block_reason
+
+    assert runner_block_reason(None) is not None                                    # fits the fast profile: other books
+    assert runner_block_reason("graduated 175s after creation (limit 60s)") is None
+    assert runner_block_reason("no create event seen for it") is None
+    assert runner_block_reason("graduated -5s after creation (limit 60s)") is not None
+    assert runner_block_reason("creator bought 2.00 SOL (needs 10)") is not None
+    assert runner_block_reason("creator launched 4 tokens recently (limit 1)") is not None
+    book = _book(tmp_path)
+    assert _enter(book, slow_only=True)[0] == "skip"                                  # a fitting token
+    slow = _Index(created_at=GRAD - 300)
+    assert _enter(book, slow, slow_only=True)[0] == "bought"
+    assert _enter(_book(tmp_path / "x") if False else book, slow)[0] == "skip"       # the fast books still refuse it
+
+
+def test_runner_policy_has_no_take_a_stop_and_a_trailing_ratchet():
+    from solana_launch_guard.grad_take_shadow import GRAD_RUNNER_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, grad_runner_policy
+
+    p = grad_runner_policy()
+    assert p.early_take_pct == 0 and p.stop_loss_pct == 5 and p.ratchet_arm_pct == 20 and p.ratchet_trail_pct == 12
+    assert VARIANTS["runner"][0] == GRAD_RUNNER_AGENT_ID and "runner" in UNLIMITED_VARIANTS
+
+
+def test_runner_exits_stop_ratchet_and_hold_and_never_takes():
+    import time as _t
+
+    from solana_launch_guard.grad_take_shadow import grad_runner_policy
+    from solana_launch_guard.hunter_shadow_strategy import assess_exit
+    from test_momentum_take import position
+
+    policy = grad_runner_policy()
+
+    def go(price, age, peak):
+        now = _t.time()
+        pos = position(opened_at=now - age, highest_price_since_entry=peak)
+        return assess_exit(pos, {"price": price, "liquidity_usd": 50000, "price_change_m5_pct": 1}, policy, now=now)
+
+    assert go(1.30, 60, 1.30)["state"] != "EXIT"                    # +30%: no take, it runs
+    assert go(1.60, 120, 1.60)["state"] != "EXIT"
+    assert "ratchet" in " ".join(go(1.40, 120, 1.60)["reasons"])    # peak +60%, 20 points back: sold
+    assert go(1.50, 120, 1.60)["state"] != "EXIT"                   # 10 points back: held
+    assert go(1.10, 120, 1.15)["state"] != "EXIT"                   # peak never reached the +20% arm
+    assert go(0.94, 30, 1.0)["state"] == "EXIT"                      # -6%: the -5% stop
+    assert "max hold" in " ".join(go(1.05, 1300, 1.05)["reasons"])

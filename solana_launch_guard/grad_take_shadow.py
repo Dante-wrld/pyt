@@ -167,6 +167,16 @@ class GradTrimBigCapitalBook(CapitalBook):
     )
 
 
+GRAD_RUNNER_AGENT_ID = "grad-runner-v1"
+DEFAULT_GRAD_RUNNER_BOOK = "launch_guard_grad_runner_capital.json"
+
+
+class GradRunnerCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_RUNNER_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 # variant -> (agent id, capital book class, book path env, default book path)
 VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "take": (GRAD_TAKE_AGENT_ID, GradTakeCapitalBook, "GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK),
@@ -178,8 +188,9 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "trim": (GRAD_TRIM_AGENT_ID, GradTrimCapitalBook, "GRAD_TRIM_BOOK_PATH", DEFAULT_GRAD_TRIM_BOOK),
     "trimlite": (GRAD_TRIMLITE_AGENT_ID, GradTrimLiteCapitalBook, "GRAD_TRIMLITE_BOOK_PATH", DEFAULT_GRAD_TRIMLITE_BOOK),
     "trimbig": (GRAD_TRIMBIG_AGENT_ID, GradTrimBigCapitalBook, "GRAD_TRIMBIG_BOOK_PATH", DEFAULT_GRAD_TRIMBIG_BOOK),
+    "runner": (GRAD_RUNNER_AGENT_ID, GradRunnerCapitalBook, "GRAD_RUNNER_BOOK_PATH", DEFAULT_GRAD_RUNNER_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -197,6 +208,31 @@ def grad_take_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecovery
         base, early_take_pct=take, stop_loss_pct=stop, max_hold_seconds=hold,
         stagnation_window_seconds=max(hold * 2, 1800.0), lock_after_gain_pct=0.0,
         trailing_stop_pct=1000.0, young_token_minutes=0.0)
+
+
+def grad_runner_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
+    """grad-runner-v1: no take. A -stop% stop, then once the gain passes `arm` the position sells when it falls
+    `trail` points under its peak, or after the hold limit. For graduations that took longer than the fast profile
+    allows (older or slow tokens), where the winners were the occasional big runs a flat +5% would cut short."""
+    stop = _env_float("GRAD_RUNNER_STOP_PCT", 5.0)
+    arm = _env_float("GRAD_RUNNER_ARM_PCT", 20.0)
+    trail = _env_float("GRAD_RUNNER_TRAIL_PCT", 12.0)
+    hold = _env_float("GRAD_RUNNER_MAX_HOLD_SECONDS", 1200.0)
+    if not 0 < stop < 100 or arm <= 0 or trail <= 0 or hold <= 0:
+        raise ValueError("GRAD_RUNNER_* stop must be between 0 and 100, arm, trail and hold positive")
+    return dataclasses.replace(
+        grad_take_policy(base), early_take_pct=0.0, stop_loss_pct=stop, ratchet_arm_pct=arm,
+        ratchet_trail_pct=trail, max_hold_seconds=hold, stagnation_window_seconds=max(hold * 2, 1800.0))
+
+
+def runner_block_reason(reason: str | None) -> str | None:
+    """None (go ahead) only for a graduation the fast profile turned away because it was slow or has no create
+    record; everything else, including a token that fits the fast profile (the other books buy it), is blocked."""
+    if reason is None:
+        return "fits the fast profile (the other grad books take it)"
+    if reason.startswith("no create event") or (reason.startswith("graduated") and not reason.startswith("graduated -")):
+        return None
+    return reason
 
 
 def _last_id_before(connection: sqlite3.Connection, cutoff: float) -> int:
@@ -432,6 +468,7 @@ def try_entry(
     window_label: str = "in the 12 s before the buy", entry_gate: Callable[[str], str | None] | None = None,
     price_check: Callable[[str, float, float], str | None] | None = None,
     ref_price_of: Callable[[str], float | None] | None = None, max_drop_since_ref_pct: float = 3.0,
+    slow_only: bool = False,
 ) -> tuple[str, dict[str, Any] | None]:
     """Decide on one graduation. Returns ("bought" | "skip" | "wait", detail); "wait" means a
     price or the pool size is not known yet and the next cycle may try again (unless `final`).
@@ -443,6 +480,8 @@ def try_entry(
     reason = entry_block_reason(
         index.info(mint), graduated_at, max_graduation_age_s=max_graduation_age_s,
         min_creator_sol=min_creator_sol, max_creator_launches=max_creator_launches)
+    if slow_only:
+        reason = runner_block_reason(reason)
     if reason is not None:
         return "skip", {"reason": reason, "quiet": True}
     if max_prior_fits is not None and prior_fits > max_prior_fits:
@@ -973,12 +1012,12 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig")
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner")
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
-           "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG"}.get(args.variant, "GRAD-TAKE")
-    policy = grad_take_policy()
+           "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER"}.get(args.variant, "GRAD-TAKE")
+    policy = grad_runner_policy() if args.variant == "runner" else grad_take_policy()
     take_map_path = "launch_guard_grad_trimbig_takes.json"
     take_map = load_take_map(take_map_path) if args.variant == "trimbig" else {}
     big_take = _env_float("GRAD_TRIMBIG_TAKE_PCT", 10.0)
@@ -1127,7 +1166,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                                   else "in the 12 s before the buy"),
                     pool_ticks_of=((lambda m, _now, at=at: pool_tick_count(m, at + normal_delay + 2))
                                    if args.variant == "combo" else pool_tick_count),
-                    price_check=price_check,
+                    price_check=price_check, slow_only=args.variant == "runner",
                     ref_price_of=((lambda m, at=at: price_near(FAST_PRICES_DB, m, at + normal_delay))
                                   if late_entry else None),
                     max_drop_since_ref_pct=_env_float("GRAD_LATE_MAX_DROP_PCT", 3.0))
