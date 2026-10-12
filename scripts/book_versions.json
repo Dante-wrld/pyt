@@ -43,5 +43,9 @@
   "grad-trimbig-v1": {
     "since": "2026-10-12T03:52:25",
     "label": "v3: trimlite entries, flat +7% take for every token (selective +10% v2 backed up: 39 trades -9.37, 3 rugs)"
+  },
+  "grad-runner-v1": {
+    "since": "2026-10-12T04:26:03",
+    "label": "v1: slow or unrecorded graduations, 75 s buy, stop 5%, ratchet 20/12, no take"
   }
 }
