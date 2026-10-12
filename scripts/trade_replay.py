@@ -20,6 +20,8 @@ OUT = "replay_out"
 NOW = time.time()
 MAX_POINTS = 110
 RETIRED = {"grad-filter-v1", "grad-combo-v1"}   # stopped books are not replayed
+WINDOWS_HOURS = (4, 12, 48)  # worst and best come from the first window holding two trades, so the page keeps moving
+SLOW_WINDOWS_HOURS = (48,)   # old-swing closes a trade every few hours
 MAX_AGE_HOURS = 30          # a book whose newest trade is older than this is not shown
 INVEST = 10.0
 
@@ -184,6 +186,11 @@ def main():
             cur = [x for x in cur if not (book.startswith("grad-") and x["return_pct"] > 100
                                           and x.get("holding_seconds", 1e9) < 120)]
             cur = [x for x in cur if x.get("entry_price")]
+            for hours in (SLOW_WINDOWS_HOURS if book.startswith("old-swing") else WINDOWS_HOURS):
+                recent = [x for x in cur if NOW - ts(x["closed_at"]) <= hours * 3600]
+                if len(recent) >= 2:
+                    break
+            cur = recent
             made = []
             for kind, t in pick(cur):
                 tr = build_trade(book, kind, t, dbs, meta, takes)
@@ -199,7 +206,8 @@ def main():
             summary.append(f"{book}: {len(cur)} trades, {len(made)} replays")
     result.sort(key=lambda x: (x["short"], {"rug": 0, "worst": 0, "second": 1, "best": 2}[x["kind"]]))
     os.makedirs(OUT, exist_ok=True)
-    payload = {"made": NOW, "made_text": dt.datetime.now().strftime("%b %-d, %-I:%M %p"), "trades": result}
+    payload = {"made": NOW, "made_text": dt.datetime.now().strftime("%b %-d, %-I:%M %p"),
+               "trades": result}
     with open(f"{OUT}/data.json", "w") as fh:
         json.dump(payload, fh, separators=(",", ":"))
     shutil.copy("scripts/trade_replay_template.html", f"{OUT}/index.html")
