@@ -124,11 +124,13 @@ def biggest_drop_time(mint: str, closed_at: float, db_path: str | Path = "launch
         con.close()
     except Exception:  # noqa: BLE001 - the recorder is optional
         return None
+    # the largest SOL outflow in one step (at least 5% of the pool): a percentage alone would pick the noise of a
+    # pool that is already nearly empty after the pull
     best, when = 0.0, None
     for (a0, q0), (a1, q1) in zip(rows, rows[1:]):
-        if q0 and (q1 - q0) / q0 < best:
-            best, when = (q1 - q0) / q0, a1
-    return when if best <= -0.05 else None
+        if q0 and (q1 - q0) / q0 <= -0.05 and q0 - q1 > best:
+            best, when = q0 - q1, a1
+    return when
 
 
 def autopsy(mint: str, closed_at: float, creator: str | None, *, call: Callable[..., Any] = rpc_call,

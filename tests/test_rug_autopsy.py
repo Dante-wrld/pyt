@@ -80,3 +80,20 @@ def test_a_rate_limited_autopsy_is_retried_but_a_finished_one_is_not():
              _j.dumps({"mint": "B", "error": "HTTP Error 429: Too Many Requests"}),
              _j.dumps({"mint": "C", "error": "no graduated pool found"}), "garbage"]
     assert finished_mints(lines) == {"A", "C"}
+
+
+def test_the_pull_is_the_largest_sol_outflow_not_the_largest_percentage(tmp_path):
+    import sqlite3
+
+    from solana_launch_guard.rug_autopsy import biggest_drop_time
+
+    db = tmp_path / "t.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
+    # the pull takes 150 of 240 SOL at t=1010; later the 0.5 SOL left swings by 60%
+    con.executemany("INSERT INTO pool_ticks VALUES (?,?,?,?,?,?)",
+                    [(1000.0, "M", 1, 1, 240.0, 1), (1010.0, "M", 2, 1, 90.0, 1), (1500.0, "M", 3, 1, 0.5, 1),
+                     (1510.0, "M", 4, 1, 0.2, 1)])
+    con.commit()
+    con.close()
+    assert biggest_drop_time("M", 1600.0, db_path=db, opened_at=990.0) == 1010.0
