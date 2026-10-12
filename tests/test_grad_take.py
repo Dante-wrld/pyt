@@ -718,3 +718,33 @@ def test_runner_exits_stop_ratchet_and_hold_and_never_takes():
     assert go(1.10, 120, 1.15)["state"] != "EXIT"                   # peak never reached the +20% arm
     assert go(0.94, 30, 1.0)["state"] == "EXIT"                      # -6%: the -5% stop
     assert "max hold" in " ".join(go(1.05, 1300, 1.05)["reasons"])
+
+
+def test_latepool_marks_positions_by_the_pool_price_move_and_falls_back_to_jupiter():
+    from solana_launch_guard.grad_take_shadow import GRAD_LATEPOOL_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, pool_exit_prices
+
+    assert VARIANTS["latepool"][0] == GRAD_LATEPOOL_AGENT_ID and "latepool" in UNLIMITED_VARIANTS
+    positions = {"A": {"entry_price": 2.0}, "B": {"entry_price": 1.0}, "C": {"entry_price": 1.0}, "D": {"entry_price": 0.0}}
+    refs = {"A": 100.0, "B": 50.0, "D": 10.0}                       # C has no reference
+    ticks = {"A": 105.0, "B": None, "C": 7.0, "D": 11.0}            # B has no fresh tick
+
+    out = pool_exit_prices(positions, refs, now=1000.0, price_of=lambda m, now, max_age: ticks[m])
+    assert out == {"A": 2.1}                                         # +5% pool move on a 2.0 entry
+    # B (no fresh tick), C (no reference) and D (no entry price) are left for Jupiter
+
+
+def test_pool_tick_price_reads_the_newest_tick_and_ignores_stale_ones(tmp_path):
+    import sqlite3
+
+    from solana_launch_guard.grad_take_shadow import pool_tick_price
+
+    db = tmp_path / "t.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
+    con.executemany("INSERT INTO pool_ticks VALUES (?,?,?,?,?,?)", [(100.0, "M", 1, 1, 1, 0.5), (110.0, "M", 2, 1, 1, 0.6)])
+    con.commit()
+    con.close()
+    assert pool_tick_price("M", now=111.0, db=db) == 0.6
+    assert pool_tick_price("M", now=111.0, at_or_before=105.0, db=db) == 0.5
+    assert pool_tick_price("M", now=200.0, max_age=4.0, db=db) is None       # too old
+    assert pool_tick_price("X", now=111.0, db=db) is None

@@ -168,6 +168,16 @@ class GradTrimBigCapitalBook(CapitalBook):
     )
 
 
+GRAD_LATEPOOL_AGENT_ID = "grad-latepool-v1"
+DEFAULT_GRAD_LATEPOOL_BOOK = "launch_guard_grad_latepool_capital.json"
+
+
+class GradLatePoolCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_LATEPOOL_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 GRAD_RUNNER_AGENT_ID = "grad-runner-v1"
 DEFAULT_GRAD_RUNNER_BOOK = "launch_guard_grad_runner_capital.json"
 
@@ -190,8 +200,9 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "trimlite": (GRAD_TRIMLITE_AGENT_ID, GradTrimLiteCapitalBook, "GRAD_TRIMLITE_BOOK_PATH", DEFAULT_GRAD_TRIMLITE_BOOK),
     "trimbig": (GRAD_TRIMBIG_AGENT_ID, GradTrimBigCapitalBook, "GRAD_TRIMBIG_BOOK_PATH", DEFAULT_GRAD_TRIMBIG_BOOK),
     "runner": (GRAD_RUNNER_AGENT_ID, GradRunnerCapitalBook, "GRAD_RUNNER_BOOK_PATH", DEFAULT_GRAD_RUNNER_BOOK),
+    "latepool": (GRAD_LATEPOOL_AGENT_ID, GradLatePoolCapitalBook, "GRAD_LATEPOOL_BOOK_PATH", DEFAULT_GRAD_LATEPOOL_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -627,6 +638,45 @@ def pool_tick_count(mint: str, now: float, *, window: float = 12.0, db_path: str
 _REFERENCE: list[float] = [0.0, 0.0]      # [computed at, median Jupiter USD price / pool SOL price]
 
 
+def pool_tick_price(mint: str, *, now: float, max_age: float | None = None, at_or_before: float | None = None,
+                    db: str | Path | None = None) -> float | None:
+    """The pool's own SOL price from its newest recorded reserve update (or the newest one at or before
+    `at_or_before`); None when there is none, or it is older than `max_age` seconds. Never raises."""
+    try:
+        con = sqlite3.connect(f"file:{db or POOL_TICKS_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            if at_or_before is None:
+                row = con.execute("SELECT at, price_sol FROM pool_ticks WHERE mint=? ORDER BY at DESC LIMIT 1",
+                                  (mint,)).fetchone()
+            else:
+                row = con.execute("SELECT at, price_sol FROM pool_ticks WHERE mint=? AND at<=? ORDER BY at DESC LIMIT 1",
+                                  (mint, at_or_before)).fetchone()
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error):
+        return None
+    if not row or not row[1] or row[1] <= 0:
+        return None
+    if max_age is not None and now - float(row[0]) > max_age:
+        return None
+    return float(row[1])
+
+
+def pool_exit_prices(positions: dict[str, dict[str, Any]], refs: dict[str, float], *, now: float,
+                     max_age: float = 4.0, price_of: Callable[..., float | None] = pool_tick_price) -> dict[str, float]:
+    """grad-latepool-v1 marks each open position by the pool's own price: the entry price times how far the pool's
+    SOL price has moved since the buy (`refs[mint]` = the pool price at the buy). That keeps the entry and the
+    marks in the same frame whatever Jupiter's USD rate is. A position with no reference or no fresh tick is
+    left out, and the caller falls back to Jupiter for it."""
+    out: dict[str, float] = {}
+    for mint, held in positions.items():
+        ref = refs.get(mint)
+        tick = price_of(mint, now=now, max_age=max_age) if ref else None
+        if ref and tick and float(held.get("entry_price") or 0) > 0:
+            out[mint] = float(held["entry_price"]) * tick / ref
+    return out
+
+
 def usd_per_sol_reference(now: float, *, max_age: float = 300.0, ticks_db: str | Path | None = None,
                           fast_db: str | Path | None = None, minutes: float = 240.0) -> float | None:
     """The median of (Jupiter's USD price / the pool's SOL price) over the tokens the pool recorder
@@ -1013,12 +1063,17 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner")
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool")
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
-           "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER"}.get(args.variant, "GRAD-TAKE")
+           "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL"}.get(args.variant, "GRAD-TAKE")
     policy = grad_runner_policy() if args.variant == "runner" else grad_take_policy()
+    pool_exit = args.variant == "latepool"
+    ref_path = "launch_guard_grad_latepool_refs.json"
+    pool_refs = load_take_map(ref_path) if pool_exit else {}
+    if pool_exit:
+        args.interval = _env_float("GRAD_LATEPOOL_INTERVAL_SECONDS", 1.0)
     take_map_path = "launch_guard_grad_trimbig_takes.json"
     take_map = load_take_map(take_map_path) if args.variant == "trimbig" else {}
     big_take = _env_float("GRAD_TRIMBIG_TAKE_PCT", 10.0)
@@ -1108,8 +1163,14 @@ def main(argv: Sequence[str] | None = None) -> None:
             due = [(at, m) for at, m in read_graduations(grad_path, now, delay + window)
                    if m not in decided and now - at >= delay]
             wanted = held + [m for _, m in due]
+            exit_prices: dict[str, float] = {}
+            if pool_exit and held:
+                positions_now = (book.load() or {}).get("agents", {}).get(agent_id, {}).get("positions", {})
+                exit_prices = pool_exit_prices(positions_now, pool_refs, now=now)
+                wanted = [m for m in wanted if m not in exit_prices]     # Jupiter only for what the pool feed lacks
             prices = jupiter_prices(wanted) if wanted else {}
-            for review in close_due_positions(book, prices, policy, order_usd=order_usd,
+            exit_prices = {**prices, **exit_prices} if pool_exit else prices
+            for review in close_due_positions(book, exit_prices, policy, order_usd=order_usd,
                                               cost_pct=cost_pct, now=now, agent_id=agent_id,
                                               two_peak=two_peak,
                                               policy_for=policy_for_mint if args.variant == "trimbig" else None):
@@ -1190,6 +1251,13 @@ def main(argv: Sequence[str] | None = None) -> None:
                                 detail["creator_sol"] or 0, detail["liquidity"], detail["price"],
                                 detail["entry_price"])
                     now_snap = snapshot_at_buy(mint)
+                    if pool_exit:
+                        ref_price = pool_tick_price(mint, now=now, max_age=10.0)
+                        if ref_price:
+                            pool_refs[mint] = ref_price
+                            save_take_map(ref_path, pool_refs)
+                        LOGGER.info("%s pool reference for %s: %s", tag, mint[:8],
+                                    "none (Jupiter marks it)" if not ref_price else f"{ref_price:.6g} SOL")
                     if args.variant == "trimbig":
                         take, flagged = select_take(
                             pool_activity(mint, at), snap_worker.get(mint) if snap_worker is not None else None,
@@ -1220,7 +1288,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             LOGGER.warning("grad-take cycle skipped: %s", exc)
         if args.once:
             return
-        time.sleep(max(args.interval, 3.0))
+        time.sleep(max(args.interval, 1.0 if pool_exit else 3.0))
 
 
 if __name__ == "__main__":
