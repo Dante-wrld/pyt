@@ -72,7 +72,7 @@ function fp(v){return v>=1?'$'+v.toFixed(2):'$'+v.toPrecision(3)}
 function interp(t,i){var P=T.pts;if(t<=P[0][0])return P[0][i];for(var k=1;k<P.length;k++){if(t<=P[k][0]){var a=P[k-1],b=P[k];if(a[i]==null||b[i]==null)return b[i];return a[i]+(b[i]-a[i])*(t-a[0])/(b[0]-a[0])}}return P[P.length-1][i]}
 function booksList(){var s=[];L.forEach(function(x){if(s.indexOf(x.short)<0)s.push(x.short)});return s}
 function fill(){var b=booksList(),h='';b.forEach(function(n){var c=L.filter(function(x){return x.short==n});var r=c.filter(function(x){return x.ret<=-20}).length;h+='<option value="'+n+'">'+n+' ('+c.length+(r?', '+r+' rug'+(r>1?'s':''):'')+')</option>'});$('bk').innerHTML=h}
-function chips(){var h='';L.forEach(function(x,i){if(x.short!=T.short)return;var lab=(x.ret<=-20?'Rug ':x.ret<0?'Loss ':'Win ')+(x.ret>0?'+':'')+x.ret+'%';h+='<button data-i="'+i+'" class="'+(x.ret<=-20?'rug':x.ret>0?'best':'')+'" aria-pressed="'+(i==cur)+'">'+lab+'</button>'});$('pk').innerHTML=h;
+function chips(){var h='';L.forEach(function(x,i){if(x.short!=T.short)return;var ago=Math.max(1,Math.round((DATA.made-x.closed)/60));var lab=(x.ret<=-20?'Rug ':x.ret<0?'Loss ':'Win ')+(x.ret>0?'+':'')+x.ret+'% '+(ago<90?ago+'m':Math.round(ago/60)+'h')+(x.kind=='latest'?' (latest)':'');h+='<button data-i="'+i+'" class="'+(x.ret<=-20?'rug':x.ret>0?'best':'')+'" aria-pressed="'+(i==cur)+'">'+lab+'</button>'});$('pk').innerHTML=h;
 Array.prototype.forEach.call($('pk').children,function(b){b.onclick=function(){load(+b.getAttribute('data-i'))}})}
 function load(n){cur=n;T=L[n];pos=0;playing=true;last=performance.now();DUR=T.slow?16:12;
 var P=T.pts,lo=1e9,hi=0;P.forEach(function(p){lo=Math.min(lo,p[1]);hi=Math.max(hi,p[1]);if(p[2])lo=Math.min(lo,p[2])});
@@ -125,6 +125,6 @@ $('bk').onchange=function(){for(var i=0;i<L.length;i++)if(L[i].short==this.value
 $('pv').onclick=function(){load((cur+L.length-1)%L.length)};$('nx').onclick=function(){load((cur+1)%L.length)};
 window.addEventListener('resize',draw);
 fetch('data.json?'+Date.now()).then(function(r){return r.json()}).then(function(d){DATA=d;L=d.trades;if(!L.length){$('cap').textContent='No closed trades with price data yet.';return}
-$('upd').textContent='Updated '+d.made_text+'. Worst and best of the most recent closed trades of each book (last 4 hours, widening only when a book has fewer than two), current version only.';fill();
-var s=0;for(var i=0;i<L.length;i++)if(L[i].ret<=-20){s=i;break}load(s);requestAnimationFrame(tick)}).catch(function(){$('cap').textContent='Could not load the trade data.'});
+$('upd').textContent='Updated '+d.made_text+'. Worst, best and latest closed trade of each book (last 4 hours, widening to 12 when a book has fewer than two; books with nothing in 12 hours are left out), current version only.';fill();
+var s=0,nw=0;for(var i=0;i<L.length;i++)if(L[i].closed>nw){nw=L[i].closed;s=i}load(s);requestAnimationFrame(tick)}).catch(function(){$('cap').textContent='Could not load the trade data.'});
 </script>

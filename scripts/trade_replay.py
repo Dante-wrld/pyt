@@ -20,8 +20,8 @@ OUT = "replay_out"
 NOW = time.time()
 MAX_POINTS = 110
 RETIRED = {"grad-filter-v1", "grad-combo-v1"}   # stopped books are not replayed
-WINDOWS_HOURS = (4, 12, 48)  # worst and best come from the first window holding two trades, so the page keeps moving
-SLOW_WINDOWS_HOURS = (48,)   # old-swing closes a trade every few hours
+WINDOWS_HOURS = (4, 12)     # worst and best come from the first window holding two trades; a book with none in 12 h is left out
+SLOW_WINDOWS_HOURS = (24,)   # old-swing closes a trade every few hours
 MAX_AGE_HOURS = 30          # a book whose newest trade is older than this is not shown
 INVEST = 10.0
 
@@ -135,7 +135,7 @@ def build_trade(book, kind, t, dbs, meta, takes):
     local = dt.datetime.fromtimestamp(opened).astimezone()
     return {"book": book, "short": SHORT.get(book, book), "kind": kind, "mint": t["mint"][:6],
             "sym": (t.get("symbol") or "").strip() or t["mint"][:6], "when": local.strftime("%b %-d, %-I:%M %p"),
-            "hold": round(hold, 1), "entry": entry, "exit_p": exit_p, "ret": round(t["return_pct"], 1),
+            "hold": round(hold, 1), "closed": round(closed), "entry": entry, "exit_p": exit_p, "ret": round(t["return_pct"], 1),
             "pnl": round(t["realized_pnl_usd"], 2), "lines": lines, "ms": ms, "pts": pts,
             "slow": bool(old), "floor": bool(floors)}
 
@@ -192,10 +192,16 @@ def main():
                     break
             cur = recent
             made = []
-            for kind, t in pick(cur):
+            chosen = pick(cur)
+            if cur:     # the newest close is always there too, so the page shows what just happened
+                newest = max(cur, key=lambda x: x["closed_at"])
+                if all(newest is not t for _, t in chosen):
+                    chosen.append(("latest", newest))
+            for kind, t in chosen:
                 tr = build_trade(book, kind, t, dbs, meta, takes)
                 if tr is None:      # no usable price path: try the next best trade of the same kind
-                    pool = sorted(cur, key=lambda x: x["return_pct"], reverse=(kind in ("best", "second")))
+                    pool = sorted(cur, key=lambda x: x["return_pct"] if kind != "latest" else x["closed_at"],
+                                  reverse=(kind in ("best", "second", "latest")))
                     for alt in pool[1:6]:
                         tr = build_trade(book, kind, alt, dbs, meta, takes)
                         if tr:
@@ -204,7 +210,10 @@ def main():
                     made.append(tr)
             result.extend(made)
             summary.append(f"{book}: {len(cur)} trades, {len(made)} replays")
-    result.sort(key=lambda x: (x["short"], {"rug": 0, "worst": 0, "second": 1, "best": 2}[x["kind"]]))
+    newest = {}
+    for x in result:
+        newest[x["short"]] = max(newest.get(x["short"], 0), x["closed"])
+    result.sort(key=lambda x: (-newest[x["short"]], x["short"], {"rug": 0, "worst": 0, "second": 1, "best": 2, "latest": 3}[x["kind"]]))
     os.makedirs(OUT, exist_ok=True)
     payload = {"made": NOW, "made_text": dt.datetime.now().strftime("%b %-d, %-I:%M %p"),
                "trades": result}
