@@ -69,6 +69,8 @@ def holder_forensics(mint: str, *, creator: str | None = None,
             "hf_top1_pct": round(wallets[0], 1) if wallets else 0.0,
             "hf_top5_pct": round(sum(wallets[:5]), 1), "hf_top10_pct": round(sum(wallets[:10]), 1),
             "hf_wallets_pct": round(sum(wallets), 1),
+            "hf_top_wallets": [[owner, round(share, 1)] for owner, share in
+                               sorted(by_owner.items(), key=lambda kv: -kv[1])[:5]],
         }
         if creator:
             out["hf_creator_pct"] = round(by_owner.get(creator, 0.0), 1)
@@ -78,28 +80,68 @@ def holder_forensics(mint: str, *, creator: str | None = None,
         return {}
 
 
+def load_known_dumpers(path: str = "launch_guard_rug_autopsy.jsonl", min_pool_share_pct: float = 30.0) -> set[str]:
+    """Wallets that emptied at least `min_pool_share_pct` of a pool in a rug the autopsy classified (never the
+    creator). Research flag only: nothing is blocked because a wallet is on this list."""
+    out: set[str] = set()
+    try:
+        with open(path) as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if (row.get("seller") and not row.get("seller_is_creator")
+                        and float(row.get("share_of_pool_sol_pct") or 0) >= min_pool_share_pct):
+                    out.add(row["seller"])
+    except OSError:
+        pass
+    return out
+
+
+def known_dumper_pct(top_wallets: list[list[Any]] | None, known: set[str]) -> float:
+    """Share of supply held by wallets on the known-dumper list among the top wallets (0 when none)."""
+    return round(sum(float(share) for owner, share in (top_wallets or []) if owner in known), 1)
+
+
+def holder_log_fields(early: dict[str, Any] | None, late: dict[str, Any] | None, known: set[str]) -> dict[str, Any]:
+    """The hf_* fields for an entry-log line: the early look as it is, its known-dumper share, and the late look
+    (taken just before the buy) with its top wallets and known-dumper share."""
+    out = dict(early or {})
+    if early:
+        out["hf_known_dumper_pct"] = known_dumper_pct(early.get("hf_top_wallets"), known)
+    if late:
+        out["hf_late_top_wallets"] = late.get("hf_top_wallets")
+        out["hf_late_top1_pct"] = late.get("hf_top1_pct")
+        out["hf_late_wallets_pct"] = late.get("hf_wallets_pct")
+        out["hf_late_known_dumper_pct"] = known_dumper_pct(late.get("hf_top_wallets"), known)
+    return out
+
+
 class HolderWorker:
     """Runs holder_forensics on a background thread so slow RPC calls never delay a book's exits."""
 
     def __init__(self, call: Callable[..., Any] = rpc_call) -> None:
         self.results: dict[str, dict[str, Any]] = {}
-        self._queue: queue.Queue[tuple[str, str | None]] = queue.Queue()
+        self._queue: queue.Queue[tuple[str, str, str | None]] = queue.Queue()
         self._queued: set[str] = set()
         self._call = call
         threading.Thread(target=self._run, daemon=True, name="holder-forensics").start()
 
-    def request(self, mint: str, creator: str | None = None) -> None:
-        if mint not in self._queued:
-            self._queued.add(mint)
-            self._queue.put((mint, creator))
+    def request(self, mint: str, creator: str | None = None, key: str | None = None) -> None:
+        """Queue a lookup; `key` (default the mint) lets a second, later look at the same token run too."""
+        slot = key or mint
+        if slot not in self._queued:
+            self._queued.add(slot)
+            self._queue.put((slot, mint, creator))
 
-    def get(self, mint: str) -> dict[str, Any]:
-        return self.results.get(mint, {})
+    def get(self, mint: str, key: str | None = None) -> dict[str, Any]:
+        return self.results.get(key or mint, {})
 
     def _run(self) -> None:
         while True:
-            mint, creator = self._queue.get()
-            self.results[mint] = holder_forensics(mint, creator=creator, call=self._call)
+            slot, mint, creator = self._queue.get()
+            self.results[slot] = holder_forensics(mint, creator=creator, call=self._call)
             if len(self.results) > 2000:
                 for old in list(self.results)[:500]:
                     self.results.pop(old, None)

@@ -67,6 +67,7 @@ from .entry_context import (
 )
 from .hunter_shadow_strategy import ShadowRecoveryPolicy, assess_exit
 from .jupiter_quotes import jupiter_prices
+from .holder_forensics import holder_log_fields, load_known_dumpers
 from .momentum_take_shadow import _env_float
 
 LOGGER = logging.getLogger("solana_launch_guard.grad_take")
@@ -1122,6 +1123,13 @@ def main(argv: Sequence[str] | None = None) -> None:
                         snap_worker.request(mint_)
             # an early look (holders and trading) at about +10 s on the graduations that fit the profile,
             # so each entry can log how they moved between then and the buy
+            if holders is not None and late_entry:
+                # a second look at the holders about 12 s before the buy, so the log shows who held then
+                for at_, mint_ in read_graduations(grad_path, now, delay + 5):
+                    if delay - 12 <= now - at_ and entry_block_reason(
+                            index.info(mint_), at_, max_graduation_age_s=max_grad_age, min_creator_sol=min_creator_sol,
+                            max_creator_launches=max_launches) is None:
+                        holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@late")
             for at, mint in read_graduations(grad_path, now, delay):
                 if (mint in early_snaps or not early_after <= now - at < delay
                         or entry_block_reason(index.info(mint), at, max_graduation_age_s=max_grad_age,
@@ -1197,7 +1205,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                     record_graduate_entry(context_path(), detail, graduated_at=at,
                                           fit_before=fits.prior(mint, at), now=now, agent_id=agent_id,
                                           snapshot={**now_snap, **early_fields(early_snaps.get(mint), now_snap),
-                                                    **(holders.get(mint) if holders is not None else {}),
+                                                    **(holder_log_fields(
+                                                        holders.get(mint), holders.get(mint, key=mint + "@late"),
+                                                        load_known_dumpers()) if holders is not None else {}),
                                                     **(rugcheck.get(mint) if rugcheck is not None else {})})
                 elif not detail.get("quiet"):
                     LOGGER.info("%s skipped %s: %s", tag, mint[:8], detail["reason"])
