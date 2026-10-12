@@ -221,6 +221,13 @@ def passes_entry_rules(liquidity: float | None, change_24h: float | None, *, min
     return not (max_change_24h_pct > 0 and change_24h is not None and change_24h >= max_change_24h_pct)
 
 
+def passes_scale(scale: float, max_scale_pct: float) -> bool:
+    """The token's own typical hourly move (the median absolute 1-hour change, `scale`) must be at most
+    `max_scale_pct` (0 = no cap). On 251 old-swing positions 83% of the tokens moving 10%+ an hour fell 15% or
+    more (avg -16.4%), against 2% of those under 1% and none between 1% and 3% (avg +6.9%)."""
+    return max_scale_pct <= 0 or scale <= max_scale_pct
+
+
 def passes_safety(top_holders_pct: float | None, mint_auth_off: int | None, freeze_auth_off: int | None,
                   max_top_holders: float) -> bool:
     """False if the mint or freeze authority is known to be live or the top holders own too much;
@@ -246,6 +253,7 @@ def run_cycle(
     min_entry_liquidity = _env_float("OLD_SWING_MIN_ENTRY_LIQUIDITY_USD", 0.0)
     max_entry_change = _env_float("OLD_SWING_MAX_ENTRY_CHANGE_24H_PCT", 0.0)
     max_positions = int(_env_float("OLD_SWING_MAX_POSITIONS", 300))
+    max_entry_scale = _env_float("OLD_SWING_MAX_ENTRY_SCALE_PCT", 0.0)
     fresh = latest_rows(connection, now - 180)
     account = (book.load() or {}).get("agents", {}).get(agent_id, {})
     positions = dict(account.get("positions", {}))
@@ -287,7 +295,7 @@ def run_cycle(
             continue
         prices, changes = history(connection, mint, now)
         scale = typical_move(changes)
-        if scale is None or len(prices) < 121:
+        if scale is None or len(prices) < 121 or not passes_scale(scale, max_entry_scale):
             continue
         signal = entry_signal(prices, scale, row[4])
         if signal is None:

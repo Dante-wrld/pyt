@@ -29,8 +29,8 @@
     "label": "unreadable-reading skip, 10-10 22:52"
   },
   "old-swing-v1": {
-    "since": "2026-10-10T20:31:42",
-    "label": "calm-token rule, 10-10 13:32"
+    "since": "2026-10-12T05:54:57",
+    "label": "v3: calm rule + typical hourly move capped at 3% (v2 calm-rule results: 7 trades +4.86)"
   },
   "grad-trim-v1": {
     "since": "2026-10-11T18:23:41",
@@ -49,7 +49,7 @@
     "label": "v1: slow or unrecorded graduations, 75 s buy, stop 5%, ratchet 20/12, no take"
   },
   "old-swing-trail-v1": {
-    "since": "2026-10-12T04:40:19",
-    "label": "v1: calm-token rule, floor always 10% under the peak"
+    "since": "2026-10-12T05:54:57",
+    "label": "v2: calm rule + typical hourly move capped at 3%, floor 10% under the peak"
   }
 }

@@ -187,3 +187,11 @@ def test_the_trailing_variant_sells_the_first_price_that_touches_a_floor_10_perc
     # the stepped rule is untouched when trail_pct is 0
     meta = _meta(peak=112.0)
     assert exit_decision(meta, 104.0, 100.0, now=NOW, liquidity=50_000.0, **KW)[0] is None
+
+
+def test_scale_cap_blocks_volatile_tokens_only_when_set():
+    from solana_launch_guard.old_swing_shadow import passes_scale
+
+    assert passes_scale(11.4, 0.0) and passes_scale(25.0, 0.0)          # no cap: everything passes
+    assert passes_scale(0.3, 3.0) and passes_scale(3.0, 3.0)
+    assert not passes_scale(3.1, 3.0) and not passes_scale(11.35, 3.0)
