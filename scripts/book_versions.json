@@ -47,5 +47,9 @@
   "grad-runner-v1": {
     "since": "2026-10-12T04:26:03",
     "label": "v1: slow or unrecorded graduations, 75 s buy, stop 5%, ratchet 20/12, no take"
+  },
+  "old-swing-trail-v1": {
+    "since": "2026-10-12T04:40:19",
+    "label": "v1: calm-token rule, floor always 10% under the peak"
   }
 }
