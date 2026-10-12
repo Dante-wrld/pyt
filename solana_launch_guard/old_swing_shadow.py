@@ -61,6 +61,17 @@ SHADOW_CASH_USD = 100_000.0
 BAND_EDGES = ((0.25, 7.0, "6h-1w"), (7.0, 30.0, "1-4w"), (30.0, 365.0, "1-12m"), (365.0, 1e9, "1y+"))
 
 
+OLD_SWING_TRAIL_AGENT_ID = "old-swing-trail-v1"
+DEFAULT_TRAIL_BOOK = "launch_guard_old_swing_trail_capital.json"
+DEFAULT_TRAIL_META_PATH = "launch_guard_old_swing_trail_meta.json"
+
+
+class OldSwingTrailCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (OLD_SWING_TRAIL_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 class OldSwingCapitalBook(CapitalBook):
     AGENTS: tuple[tuple[str, AgentRole], ...] = (
         (OLD_SWING_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
@@ -121,10 +132,25 @@ def exit_floor(entry: float, peak: float, step_pct: float, *, stop_pct: float, c
 def exit_decision(
     meta: dict[str, Any], price: float, entry: float, *, now: float, liquidity: float | None,
     stop_pct: float, cost_buffer_pct: float, confirm_cycles: int, liquidity_exit_pct: float,
-    max_hold_days: float, deep_multiple: float = 5.0,
+    max_hold_days: float, deep_multiple: float = 5.0, trail_pct: float = 0.0,
 ) -> tuple[str | None, str]:
-    """Update meta (peak, consecutive cycles under the floor) and return (reason or None, text)."""
+    """Update meta (peak, consecutive cycles under the floor) and return (reason or None, text).
+    With `trail_pct` > 0 (old-swing-trail-v1) the floor is not stepped: it is always trail_pct under the highest
+    price since entry (never under the disaster stop) and the first price at or under it sells."""
     meta["peak"] = max(float(meta.get("peak") or entry), price, entry)
+    if trail_pct > 0:
+        floor = max(entry * (1 - stop_pct / 100), meta["peak"] * (1 - trail_pct / 100))
+        entry_liquidity = float(meta.get("liquidity") or 0)
+        if entry_liquidity > 0 and liquidity is not None and liquidity > 0 and (
+                liquidity < entry_liquidity * (1 - liquidity_exit_pct / 100)):
+            return "liquidity", f"the pool lost over {liquidity_exit_pct:g}% of its entry liquidity"
+        if now - float(meta["entered_at"]) >= max_hold_days * 86400:
+            return "max hold", f"held {max_hold_days:g} days"
+        if price <= floor:
+            return "trail", (f"price {(price / entry - 1) * 100:+.1f}% touched its trailing floor "
+                             f"({(floor / entry - 1) * 100:+.1f}%, {trail_pct:g}% under the peak "
+                             f"{(meta['peak'] / entry - 1) * 100:+.1f}%)")
+        return None, ""
     floor, level = exit_floor(entry, meta["peak"], float(meta["step_pct"]), stop_pct=stop_pct,
                               cost_buffer_pct=cost_buffer_pct)
     scale = float(meta.get("scale") or 1.0)
@@ -208,6 +234,7 @@ def run_cycle(
     book: CapitalBook, connection: sqlite3.Connection, meta: dict[str, dict[str, Any]], *, now: float,
     age_lookup: Callable[[str], float | None], order_usd: float, cost_pct: float,
     fallback_prices: Callable[[list[str]], dict[str, float]] | None = None,
+    agent_id: str = OLD_SWING_AGENT_ID, trail_pct: float = 0.0,
 ) -> dict[str, list[dict[str, Any]]]:
     stop_pct = _env_float("OLD_SWING_STOP_PCT", 30.0)
     cost_buffer = _env_float("OLD_SWING_COST_BUFFER_PCT", 1.0)
@@ -220,7 +247,7 @@ def run_cycle(
     max_entry_change = _env_float("OLD_SWING_MAX_ENTRY_CHANGE_24H_PCT", 0.0)
     max_positions = int(_env_float("OLD_SWING_MAX_POSITIONS", 300))
     fresh = latest_rows(connection, now - 180)
-    account = (book.load() or {}).get("agents", {}).get(OLD_SWING_AGENT_ID, {})
+    account = (book.load() or {}).get("agents", {}).get(agent_id, {})
     positions = dict(account.get("positions", {}))
     result: dict[str, list[dict[str, Any]]] = {"bought": [], "sold": []}
     missing = [m for m in positions if m not in fresh]
@@ -230,23 +257,23 @@ def run_cycle(
         price = float(row[2]) if row and row[2] else fallback.get(mint)
         if not price or price <= 0 or mint not in meta:
             continue
-        book.mark_shadow_position(OLD_SWING_AGENT_ID, mint, price)
+        book.mark_shadow_position(agent_id, mint, price)
         reason, text = exit_decision(
             meta[mint], price, float(position["entry_price"]), now=now,
             liquidity=float(row[3]) if row and row[3] else None, stop_pct=stop_pct,
             cost_buffer_pct=cost_buffer, confirm_cycles=confirm, liquidity_exit_pct=liquidity_exit,
-            max_hold_days=max_hold)
+            max_hold_days=max_hold, trail_pct=trail_pct)
         if reason:
             liquidity = float(position.get("entry_liquidity_usd") or 0)
             fill = book.close_shadow_position(
-                OLD_SWING_AGENT_ID, mint, fraction=1.0, stage="EXIT",
+                agent_id, mint, fraction=1.0, stage="EXIT",
                 slippage_pct=min(cost_pct + impact_pct(order_usd, liquidity), 99.0))
             sold = {"mint": mint, "reason": reason, "text": text, "fill": fill, "state": "EXIT",
                     "reasons": [text], "post_entry_peak": meta[mint]["peak"], "mode": meta[mint].get("mode"),
                     "band": meta[mint].get("band"), "entry_liquidity_usd": liquidity or None}
             meta[mint]["closed_at"] = now
             result["sold"].append(sold)
-    held = set((book.load() or {}).get("agents", {}).get(OLD_SWING_AGENT_ID, {}).get("positions", {}))
+    held = set((book.load() or {}).get("agents", {}).get(agent_id, {}).get("positions", {}))
     for mint, row in fresh.items():
         if mint in held or len(held) >= max_positions:
             continue
@@ -270,7 +297,7 @@ def run_cycle(
         entry_price = price * (1 + impact_pct(order_usd, liquidity) / 100) if liquidity > 0 else price
         try:
             position = book.reserve_shadow_buy(
-                agent_id=OLD_SWING_AGENT_ID, mint=mint, symbol=str(row[1] or mint[:8]), amount_usd=order_usd,
+                agent_id=agent_id, mint=mint, symbol=str(row[1] or mint[:8]), amount_usd=order_usd,
                 entry_price=entry_price, price_currency="USD", entry_liquidity_usd=liquidity,
                 max_order_usd=order_usd, max_open_positions=max_positions, decision=f"OLD {signal.upper()}")
         except ValueError as exc:
@@ -299,20 +326,31 @@ def main(argv: Sequence[str] | None = None) -> None:
     _load_dotenv()
     parser = argparse.ArgumentParser(prog="launch-guard-old-swing",
                                      description="old-swing-v1: paper-only swing shadow on older tokens")
-    parser.add_argument("--book", default=os.getenv("OLD_SWING_BOOK_PATH", DEFAULT_OLD_SWING_BOOK))
+    parser.add_argument("--variant", choices=("stepped", "trail"), default="stepped",
+                        help="trail = old-swing-trail-v1: a floor always OLD_SWING_TRAIL_PCT under the peak")
+    parser.add_argument("--book", default=None)
     parser.add_argument("--interval", type=float, default=_env_float("OLD_SWING_INTERVAL_SECONDS", 60.0))
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--status", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    book = OldSwingCapitalBook(args.book)
+    trail = args.variant == "trail"
+    agent_id = OLD_SWING_TRAIL_AGENT_ID if trail else OLD_SWING_AGENT_ID
+    trail_pct = _env_float("OLD_SWING_TRAIL_PCT", 10.0) if trail else 0.0
+    if trail and trail_pct <= 0:
+        raise ValueError("OLD_SWING_TRAIL_PCT must be positive")
+    if args.book is None:
+        args.book = (os.getenv("OLD_SWING_TRAIL_BOOK_PATH", DEFAULT_TRAIL_BOOK) if trail
+                     else os.getenv("OLD_SWING_BOOK_PATH", DEFAULT_OLD_SWING_BOOK))
+    book = (OldSwingTrailCapitalBook if trail else OldSwingCapitalBook)(args.book)
     book.initialize(SHADOW_CASH_USD)
     if args.status:
         payload = book.load() or {}
-        print(json.dumps({**book.performance(OLD_SWING_AGENT_ID), "open": len(payload.get("agents", {}).get(
-            OLD_SWING_AGENT_ID, {}).get("positions", {}))}, indent=2))
+        print(json.dumps({**book.performance(agent_id), "open": len(payload.get("agents", {}).get(
+            agent_id, {}).get("positions", {}))}, indent=2))
         return
-    meta_path = os.getenv("OLD_SWING_META_PATH", DEFAULT_META_PATH)
+    meta_path = (os.getenv("OLD_SWING_TRAIL_META_PATH", DEFAULT_TRAIL_META_PATH) if trail
+                 else os.getenv("OLD_SWING_META_PATH", DEFAULT_META_PATH))
     meta = load_meta(meta_path)
     order_usd = _env_float("OLD_SWING_ORDER_USD", 10.0)
     cost_pct = _env_float("OLD_SWING_COST_PCT", 0.5)
@@ -342,11 +380,12 @@ def main(argv: Sequence[str] | None = None) -> None:
             connection = sqlite3.connect(f"file:{OLDER_TICKS_DB}?mode=ro", uri=True, timeout=10)
             try:
                 result = run_cycle(book, connection, meta, now=time.time(), age_lookup=age_lookup,
-                                   order_usd=order_usd, cost_pct=cost_pct, fallback_prices=jupiter_prices)
+                                   order_usd=order_usd, cost_pct=cost_pct, fallback_prices=jupiter_prices,
+                                   agent_id=agent_id, trail_pct=trail_pct)
             finally:
                 connection.close()
             for sold in result["sold"]:
-                record_exit(exit_context_path(), OLD_SWING_AGENT_ID, sold)
+                record_exit(exit_context_path(), agent_id, sold)
                 LOGGER.info("OLD-SWING SELL %s [%s %s] %s: %s -> %+.1f%%", sold["mint"][:8], sold["mode"],
                             sold["band"], sold["reason"], sold["text"], float(sold["fill"].get("return_pct") or 0))
             for bought in result["bought"]:

@@ -173,3 +173,17 @@ def test_calm_token_entry_rule():
     assert not passes_entry_rules(900_000, 1423.0, **rule)            # just exploded
     assert not passes_entry_rules(900_000, 30.0, **rule)
     assert passes_entry_rules(50_000, 500.0, min_liquidity_usd=0, max_change_24h_pct=0)    # both limits off
+
+
+def test_the_trailing_variant_sells_the_first_price_that_touches_a_floor_10_percent_under_the_peak():
+    meta = _meta()
+    assert exit_decision(meta, 120.0, 100.0, now=NOW, liquidity=50_000.0, trail_pct=10.0, **KW)[0] is None   # peak 120: floor 108
+    assert exit_decision(meta, 109.0, 100.0, now=NOW, liquidity=50_000.0, trail_pct=10.0, **KW)[0] is None
+    reason, text = exit_decision(meta, 108.0, 100.0, now=NOW, liquidity=50_000.0, trail_pct=10.0, **KW)
+    assert reason == "trail" and "trailing floor" in text                                                   # touches it: sold at once
+    meta = _meta()
+    assert exit_decision(meta, 95.0, 100.0, now=NOW, liquidity=50_000.0, trail_pct=10.0, **KW)[0] is None   # before any gain: only the disaster stop
+    assert exit_decision(meta, 69.0, 100.0, now=NOW, liquidity=50_000.0, trail_pct=10.0, **KW)[0] == "trail"
+    # the stepped rule is untouched when trail_pct is 0
+    meta = _meta(peak=112.0)
+    assert exit_decision(meta, 104.0, 100.0, now=NOW, liquidity=50_000.0, **KW)[0] is None
