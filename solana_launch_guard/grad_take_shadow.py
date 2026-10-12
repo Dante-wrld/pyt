@@ -662,6 +662,27 @@ def pool_tick_price(mint: str, *, now: float, max_age: float | None = None, at_o
     return float(row[1])
 
 
+def entry_runup_fields(mint: str, graduated_at: float, now: float, *, db: str | Path | None = None) -> dict[str, Any]:
+    """How far the pool's own price had risen between its first recorded update after graduation (within 40 s)
+    and the moment of the buy, for the entry log: sniper wallets that bought in the graduation block seem to
+    sell once the price is about 3-5% up, which is where the late books buy. Empty when the recorder has no tick."""
+    try:
+        con = sqlite3.connect(f"file:{db or POOL_TICKS_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            first = con.execute("SELECT at, price_sol FROM pool_ticks WHERE mint=? AND at BETWEEN ? AND ? ORDER BY at LIMIT 1",
+                                (mint, graduated_at, graduated_at + 40)).fetchone()
+            last = con.execute("SELECT at, price_sol FROM pool_ticks WHERE mint=? AND at<=? ORDER BY at DESC LIMIT 1",
+                               (mint, now)).fetchone()
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error):
+        return {}
+    if not first or not last or not first[1] or first[1] <= 0 or not last[1]:
+        return {}
+    return {"pool_runup_since_grad_pct": round((float(last[1]) / float(first[1]) - 1) * 100, 2),
+            "pool_first_tick_s": round(float(first[0]) - graduated_at, 1)}
+
+
 def pool_exit_prices(positions: dict[str, dict[str, Any]], refs: dict[str, float], *, now: float,
                      max_age: float = 4.0, price_of: Callable[..., float | None] = pool_tick_price) -> dict[str, float]:
     """grad-latepool-v1 marks each open position by the pool's own price: the entry price times how far the pool's
@@ -1279,7 +1300,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                                     "high-mover signature" if flagged else "normal")
                     record_graduate_entry(context_path(), detail, graduated_at=at,
                                           fit_before=fits.prior(mint, at), now=now, agent_id=agent_id,
-                                          snapshot={**now_snap, **early_fields(early_snaps.get(mint), now_snap),
+                                          snapshot={**now_snap, **entry_runup_fields(mint, at, now),
+                                                    **early_fields(early_snaps.get(mint), now_snap),
                                                     **(holder_log_fields(
                                                         holders.get(mint), holders.get(mint, key=mint + "@late"),
                                                         load_known_dumpers()) if holders is not None else {}),

@@ -748,3 +748,21 @@ def test_pool_tick_price_reads_the_newest_tick_and_ignores_stale_ones(tmp_path):
     assert pool_tick_price("M", now=111.0, at_or_before=105.0, db=db) == 0.5
     assert pool_tick_price("M", now=200.0, max_age=4.0, db=db) is None       # too old
     assert pool_tick_price("X", now=111.0, db=db) is None
+
+
+def test_entry_runup_is_the_pool_price_move_from_its_first_tick_to_the_buy(tmp_path):
+    import sqlite3
+
+    from solana_launch_guard.grad_take_shadow import entry_runup_fields
+
+    db = tmp_path / "t.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
+    con.executemany("INSERT INTO pool_ticks VALUES (?,?,?,?,?,?)",
+                    [(1022.0, "M", 1, 1, 1, 1.00), (1050.0, "M", 2, 1, 1, 1.02), (1076.0, "M", 3, 1, 1, 1.04)])
+    con.commit()
+    con.close()
+    out = entry_runup_fields("M", 1000.0, 1077.0, db=db)
+    assert out == {"pool_runup_since_grad_pct": 4.0, "pool_first_tick_s": 22.0}
+    assert entry_runup_fields("M", 1000.0, 1077.0, db=tmp_path / "missing.db") == {}
+    assert entry_runup_fields("X", 1000.0, 1077.0, db=db) == {}
