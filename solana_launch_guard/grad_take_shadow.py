@@ -752,12 +752,15 @@ class SnapshotWorker:
 
 
 def select_take(activity: dict[str, float] | None, snapshot: dict[str, Any] | None, *, small: float = 5.0,
-                big: float = 10.0, min_pool_growth: float = 1.4, min_sells_5m: float = 50) -> tuple[float, bool]:
+                big: float = 10.0, min_pool_growth: float = 1.4, min_sells_5m: float = 50,
+                flat: bool = False) -> tuple[float, bool]:
     """(take %, flagged) for grad-trimbig-v1: the big take only for a token with the high-mover signature, i.e. the pool's
     SOL up at least `min_pool_growth`% between +20 s and +75 s and at least `min_sells_5m` sells in 5 minutes (two-way
     trading). On 415 trim-approved graduations +10% for those and +5% for the rest made +$83.54 against +$57.78 at +5% for
     all, ahead in both halves, with 14 rugs against 13; +10% for everyone made 27 rugs. A token missing either number is
-    not flagged."""
+    not flagged. `flat` skips the signature and gives every token `big` (GRAD_TRIMBIG_FLAT=1)."""
+    if flat:
+        return big, False
     if not activity or not snapshot or snapshot.get("sells_5m") is None:
         return small, False
     flagged = activity.get("pool_growth_pct", -99.0) >= min_pool_growth and float(snapshot["sells_5m"]) >= min_sells_5m
@@ -1145,7 +1148,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                             pool_activity(mint, at), snap_worker.get(mint) if snap_worker is not None else None,
                             small=policy.early_take_pct, big=big_take,
                             min_pool_growth=_env_float("GRAD_TRIMBIG_MIN_POOL_GROWTH", 1.4),
-                            min_sells_5m=_env_float("GRAD_TRIMBIG_MIN_SELLS_5M", 50))
+                            min_sells_5m=_env_float("GRAD_TRIMBIG_MIN_SELLS_5M", 50),
+                            flat=_env_float("GRAD_TRIMBIG_FLAT", 0) > 0)
                         take_map[mint] = take
                         save_take_map(take_map_path, take_map)
                         now_snap = {**now_snap, "take_pct": take, "high_mover_flag": flagged}

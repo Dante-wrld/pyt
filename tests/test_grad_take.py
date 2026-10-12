@@ -664,3 +664,10 @@ def test_a_position_can_have_its_own_take(tmp_path):
     path = tmp_path / "takes.json"
     save_take_map(path, {"M": 10.0})
     assert load_take_map(path) == {"M": 10.0} and load_take_map(tmp_path / "none.json") == {}
+
+
+def test_select_take_flat_gives_every_token_the_big_take():
+    from solana_launch_guard.grad_take_shadow import select_take
+    assert select_take(None, None, small=5.0, big=7.0, flat=True) == (7.0, False)
+    assert select_take({"pool_growth_pct": 9.0}, {"sells_5m": 400}, small=5.0, big=7.0, flat=True) == (7.0, False)
+    assert select_take(None, None, small=5.0, big=7.0) == (5.0, False)
