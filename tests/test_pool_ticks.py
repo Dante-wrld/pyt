@@ -90,3 +90,22 @@ def test_the_migration_signature_is_read_from_the_graduation_log(tmp_path):
     log.write_text(json.dumps({"mint": "A", "signature": "sigA"}) + "\n" + json.dumps({"mint": "B", "signature": "sigB"}) + "\n")
     assert migration_signature(str(log), "B") == "sigB" and migration_signature(str(log), "C") is None
     assert migration_signature(str(tmp_path / "missing"), "A") is None
+
+
+def test_the_opening_reading_gives_tokens_and_sol_in_the_pool():
+    from solana_launch_guard.pool_ticks import opening_reading, price_sol
+
+    class Rpc:
+        def _call(self, method, params):
+            assert method == "getMultipleAccounts" and params[0] == ["TV", "SV"]
+            acct = lambda v: {"data": {"parsed": {"info": {"tokenAmount": {"uiAmount": v}}}}}
+            return {"context": {"slot": 77}, "value": [acct(200_000_000.0), acct(240.0)]}, None
+
+    slot, base, quote = opening_reading(Rpc(), "TV", "SV")
+    assert (slot, base, quote) == (77, 200_000_000.0, 240.0) and price_sol(base, quote) == 240.0 / 200_000_000.0
+
+    class Broken:
+        def _call(self, method, params):
+            return None, {"code": 429}
+
+    assert opening_reading(Broken(), "TV", "SV") is None

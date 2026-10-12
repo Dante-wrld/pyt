@@ -96,6 +96,20 @@ def vault_amount(notification: dict[str, Any]) -> tuple[int, int, float] | None:
         return None
 
 
+def opening_reading(rpc: Any, token_vault: str, sol_vault: str) -> tuple[int, float, float] | None:
+    """(slot, tokens in the pool, SOL in the pool) read once when the watch starts. A subscription only reports
+    changes, and a new pool can go ~14 s without a swap, so without this the first price would be the first swap's."""
+    try:
+        result, error = rpc._call("getMultipleAccounts", [[token_vault, sol_vault], {  # noqa: SLF001
+            "encoding": "jsonParsed", "commitment": "confirmed"}])
+        if error or not result:
+            return None
+        base, quote = (float(v["data"]["parsed"]["info"]["tokenAmount"]["uiAmount"] or 0) for v in result["value"])
+        return int((result.get("context") or {}).get("slot") or 0), base, quote
+    except Exception:  # noqa: BLE001 - the opening reading is a bonus
+        return None
+
+
 def held_grad_mints(paths: Iterable[str | Path]) -> list[str]:
     held: list[str] = []
     for path in paths:
@@ -256,6 +270,13 @@ async def run(store: TickStore, *, ws_url: str, rpc: Any, index: CreateIndex, gr
                                     continue
                                 vaults[mint] = found
                             by_mint[mint] = []
+                            opening = await asyncio.to_thread(opening_reading, rpc, vaults[mint][1], vaults[mint][2])
+                            if opening:
+                                slot0, base0, quote0 = opening
+                                state.setdefault(mint, {}).update({"base": base0, "quote": quote0})
+                                first_price = price_sol(base0, quote0)
+                                if first_price is not None:
+                                    store.add((time.time(), mint, slot0, base0, quote0, first_price))
                             for side, account in (("base", vaults[mint][1]), ("quote", vaults[mint][2])):
                                 request_id += 1
                                 pending[request_id] = (mint, side)
