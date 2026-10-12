@@ -30,13 +30,13 @@ Last updated 2026-10-12 ~03:10 local (MST). Full change history: `.away_log.md` 
 * `.env` and `.book_backups/` are git-ignored. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **25 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **26 processes** (also sends the phone notification: running it pushes).
 
-## What is running (25 processes)
+## What is running (26 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,
-`eval_tracker`, `rug_autopsy` (research).
+`eval_tracker`, `rug_autopsy` and `holder_watch` (research logging only: `launch_guard_rug_autopsy.jsonl`, `launch_guard_holder_watch.jsonl`).
 Paper books (ledger `launch_guard_<name>_capital.json`):
 
 | Book | What it is | Status |
