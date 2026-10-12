@@ -139,6 +139,45 @@ def _read_only(path: str | Path) -> sqlite3.Connection:
                            timeout=5)
 
 
+POLL_FRESH_SECONDS = 15.0
+
+
+def polled_grid(connection: sqlite3.Connection, mint: str, now: float, window_seconds: float,
+                step: float = 5.0) -> list[float] | None:
+    """The token's price on a `step`-second grid over the last `window_seconds`, for a token the recorder is
+    polling right now. jup_prices only stores a row when the price changes (or every 30 s), so a calm token has a
+    few rows and no row means 'unchanged', not 'unknown': each grid point carries the last stored price forward,
+    and after the newest row the price is jup_latest's (it is updated on every poll). None when the recorder is not
+    polling the token (no jup_latest row within POLL_FRESH_SECONDS), when there is no stored price for the start of the
+    window, or when the table is missing: those stay unreadable."""
+    try:
+        latest = connection.execute("SELECT at, price FROM jup_latest WHERE mint = ?", (mint,)).fetchone()
+        if not latest or now - latest[0] > POLL_FRESH_SECONDS or latest[1] <= 0:
+            return None
+        start = now - window_seconds
+        before = connection.execute(
+            "SELECT at, price FROM jup_prices WHERE mint = ? AND at <= ? ORDER BY at DESC LIMIT 1",
+            (mint, start)).fetchone()
+        rows = connection.execute(
+            "SELECT at, price FROM jup_prices WHERE mint = ? AND at > ? AND at <= ? ORDER BY at",
+            (mint, start, now + 1)).fetchall()
+    except sqlite3.Error:
+        return None
+    if before is None or start - before[0] > 120 or before[1] <= 0:
+        return None
+    series = [before, *rows]
+    grid: list[float] = []
+    index = 0
+    for k in range(int(window_seconds // step) + 1):
+        t = start + step * k
+        while index + 1 < len(series) and series[index + 1][0] <= t:
+            index += 1
+        grid.append(series[index][1])
+    if series[-1][0] < now - 1:      # nothing changed since the newest stored row
+        grid[-1] = float(latest[1])
+    return grid if all(price > 0 for price in grid) else None
+
+
 def change_over_last_minute(
     fast_db_path: str | Path, mint: str, now: float, *, seconds: float = 60.0,
 ) -> float | None:
@@ -152,6 +191,10 @@ def change_over_last_minute(
             latest = connection.execute(
                 "SELECT at, price FROM jup_prices WHERE mint = ? AND at <= ? "
                 "ORDER BY at DESC LIMIT 1", (mint, now + 2)).fetchone()
+            if latest and now - latest[0] > 20:       # a calm token stores a row only every 30 s: use the last poll
+                polled = connection.execute("SELECT at, price FROM jup_latest WHERE mint = ?", (mint,)).fetchone()
+                if polled and now - polled[0] <= POLL_FRESH_SECONDS and polled[1] > 0:
+                    latest = polled
             then = connection.execute(
                 "SELECT at, price FROM jup_prices WHERE mint = ? AND at <= ? "
                 "ORDER BY at DESC LIMIT 1", (mint, now - seconds)).fetchone()
@@ -180,6 +223,7 @@ def recent_volatility(
     try:
         connection = _read_only(fast_db_path)
         try:
+            grid = polled_grid(connection, mint, now, window_seconds)
             rows = connection.execute(
                 "SELECT at, price FROM jup_prices WHERE mint = ? AND at BETWEEN ? AND ? "
                 "ORDER BY at", (mint, now - window_seconds, now + 1)).fetchall()
@@ -187,6 +231,11 @@ def recent_volatility(
             connection.close()
     except (sqlite3.Error, OSError):
         return None
+    if grid is not None:
+        window = grid[-(steps + 1):]
+        moves = [(window[i] / window[i - 1] - 1) * 100 for i in range(1, len(window))]
+        mean = sum(moves) / len(moves)
+        return (sum((m - mean) ** 2 for m in moves) / len(moves)) ** 0.5
     rows = rows[-(steps + 1):]
     if len(rows) < 5 or any(price <= 0 for _, price in rows):
         return None
@@ -207,6 +256,7 @@ def entry_premium(
     try:
         connection = _read_only(fast_db_path)
         try:
+            grid = polled_grid(connection, mint, now, window_seconds)
             rows = connection.execute(
                 "SELECT at, price FROM jup_prices WHERE mint = ? AND at BETWEEN ? AND ? "
                 "ORDER BY at", (mint, now - window_seconds, now + 1)).fetchall()
@@ -214,6 +264,8 @@ def entry_premium(
             connection.close()
     except (sqlite3.Error, OSError):
         return None
+    if grid is not None and price > 0:
+        rows = [(0.0, p) for p in grid]
     if len(rows) < 5 or price <= 0:
         return None
     prior = sorted(p for _, p in rows[:-1] if p > 0)

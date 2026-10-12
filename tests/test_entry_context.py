@@ -350,3 +350,53 @@ def test_a_leader_entry_records_the_buy_value_even_without_usdc(tmp_path):
     assert line["spent_usd"] is None and line["value_usd"] == 50.0
     assert line["fill_price_usd"] is None                       # no USDC spend, so no measured fill
     assert record_leader_entry(out, "Rowdy", trade, None)["value_usd"] is None
+
+
+def _gap_db(tmp_path, stored, latest):
+    import sqlite3
+
+    db = tmp_path / "fast.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE jup_prices (at REAL, latency_ms REAL, mint TEXT, price REAL, block_id INTEGER)")
+    con.execute("CREATE TABLE jup_latest (mint TEXT PRIMARY KEY, at REAL NOT NULL, price REAL NOT NULL)")
+    con.executemany("INSERT INTO jup_prices VALUES (?, 0, 'M', ?, 0)", stored)
+    if latest:
+        con.execute("INSERT INTO jup_latest VALUES ('M', ?, ?)", latest)
+    con.commit()
+    con.close()
+    return db
+
+
+def test_a_calm_polled_token_reads_as_flat_not_unknown(tmp_path):
+    from solana_launch_guard.entry_context import change_over_last_minute, entry_premium, recent_volatility
+
+    now = 10_000.0
+    # one stored row 70 s ago and a heartbeat 40 s ago: the price never moved; the recorder polled it 3 s ago
+    db = _gap_db(tmp_path, [(now - 70, 1.0), (now - 40, 1.0)], (now - 3, 1.0))
+    assert recent_volatility(db, "M", now) == 0.0
+    assert change_over_last_minute(db, "M", now) == 0.0
+    assert entry_premium(db, "M", 1.0, now) == 0.0
+    assert round(entry_premium(db, "M", 1.05, now), 2) == 5.0                  # buying a 5% spike over a flat price
+
+
+def test_a_token_the_recorder_is_not_polling_stays_unreadable(tmp_path):
+    from solana_launch_guard.entry_context import change_over_last_minute, entry_premium, recent_volatility
+
+    now = 10_000.0
+    stale = _gap_db(tmp_path, [(now - 70, 1.0), (now - 40, 1.0)], (now - 60, 1.0))      # last poll a minute ago
+    assert recent_volatility(stale, "M", now) is None
+    assert entry_premium(stale, "M", 1.0, now) is None
+    assert change_over_last_minute(stale, "M", now) is None
+    (tmp_path / "empty").mkdir()
+    none = _gap_db(tmp_path / "empty", [], None)
+    assert recent_volatility(none, "M", now) is None
+
+
+def test_a_moving_token_still_shows_its_volatility(tmp_path):
+    from solana_launch_guard.entry_context import recent_volatility
+
+    now = 10_000.0
+    stored = [(now - 70, 1.00), (now - 33, 1.00), (now - 28, 1.10), (now - 23, 1.00), (now - 18, 1.12), (now - 13, 1.00),
+              (now - 8, 1.10), (now - 3, 1.00)]
+    db = _gap_db(tmp_path, stored, (now - 2, 1.00))
+    assert recent_volatility(db, "M", now) > 5.0
