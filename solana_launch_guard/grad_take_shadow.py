@@ -1072,6 +1072,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     pool_exit = args.variant == "latepool"
     ref_path = "launch_guard_grad_latepool_refs.json"
     pool_refs = load_take_map(ref_path) if pool_exit else {}
+    last_jupiter_call = 0.0
+    jupiter_gap = _env_float("GRAD_LATEPOOL_JUPITER_GAP_SECONDS", 4.0)
     if pool_exit:
         args.interval = _env_float("GRAD_LATEPOOL_INTERVAL_SECONDS", 1.0)
     take_map_path = "launch_guard_grad_trimbig_takes.json"
@@ -1168,7 +1170,12 @@ def main(argv: Sequence[str] | None = None) -> None:
                 positions_now = (book.load() or {}).get("agents", {}).get(agent_id, {}).get("positions", {})
                 exit_prices = pool_exit_prices(positions_now, pool_refs, now=now)
                 wanted = [m for m in wanted if m not in exit_prices]     # Jupiter only for what the pool feed lacks
-            prices = jupiter_prices(wanted) if wanted else {}
+            if pool_exit and now - last_jupiter_call < jupiter_gap:
+                prices = {}          # the 1 s loop must not hit Jupiter every second (429s): at most one call per gap
+            else:
+                prices = jupiter_prices(wanted) if wanted else {}
+                if wanted:
+                    last_jupiter_call = now
             exit_prices = {**prices, **exit_prices} if pool_exit else prices
             for review in close_due_positions(book, exit_prices, policy, order_usd=order_usd,
                                               cost_pct=cost_pct, now=now, agent_id=agent_id,
