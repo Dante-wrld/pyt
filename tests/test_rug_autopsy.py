@@ -69,3 +69,14 @@ def test_the_pull_is_found_among_many_swaps_by_closeness_to_the_reserve_drop():
 
     out = autopsy("MINT", 1100.0, "CREATOR", call=fake, pool_of=lambda m: "POOL", max_txs=5, drop_time=lambda m, c: 1100.0)
     assert out["pull_signature"] == "s100" and out["sol_taken"] == 682.0 and out["seller"] == "SELLER"
+
+
+def test_a_rate_limited_autopsy_is_retried_but_a_finished_one_is_not():
+    import json as _j
+
+    from solana_launch_guard.rug_autopsy import finished_mints
+
+    lines = [_j.dumps({"mint": "A", "label": "other"}),
+             _j.dumps({"mint": "B", "error": "HTTP Error 429: Too Many Requests"}),
+             _j.dumps({"mint": "C", "error": "no graduated pool found"}), "garbage"]
+    assert finished_mints(lines) == {"A", "C"}

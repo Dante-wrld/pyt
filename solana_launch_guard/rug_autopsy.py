@@ -110,7 +110,8 @@ def window_signatures(vault: str, start: float, end: float, call: Callable[..., 
     return out
 
 
-def biggest_drop_time(mint: str, closed_at: float, db_path: str | Path = "launch_guard_pool_ticks.db") -> float | None:
+def biggest_drop_time(mint: str, closed_at: float, db_path: str | Path = "launch_guard_pool_ticks.db",
+                      opened_at: float | None = None) -> float | None:
     """When the pool's SOL reserve fell furthest between two consecutive recorded updates near our exit (epoch
     seconds), so the pull can be found among hundreds of swaps. None when the recorder has no ticks for it."""
     import sqlite3
@@ -118,7 +119,8 @@ def biggest_drop_time(mint: str, closed_at: float, db_path: str | Path = "launch
     try:
         con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
         rows = con.execute("SELECT at, quote_reserve FROM pool_ticks WHERE mint=? AND at BETWEEN ? AND ? ORDER BY at",
-                           (mint, closed_at - 200, closed_at + 40)).fetchall()
+                           (mint, min(closed_at - 200, opened_at if opened_at is not None else closed_at),
+                            closed_at + 40)).fetchall()
         con.close()
     except Exception:  # noqa: BLE001 - the recorder is optional
         return None
@@ -131,7 +133,7 @@ def biggest_drop_time(mint: str, closed_at: float, db_path: str | Path = "launch
 
 def autopsy(mint: str, closed_at: float, creator: str | None, *, call: Callable[..., Any] = rpc_call,
             pool_of: Callable[[str], str | None], max_txs: int = 60,
-            drop_time: Callable[[str, float], float | None] = biggest_drop_time) -> dict[str, Any]:
+            drop_time: Callable[..., float | None] = biggest_drop_time, opened_at: float | None = None) -> dict[str, Any]:
     result: dict[str, Any] = {"mint": mint, "closed_at": closed_at, "creator": creator}
     pool = pool_of(mint)
     if not pool:
@@ -141,9 +143,10 @@ def autopsy(mint: str, closed_at: float, creator: str | None, *, call: Callable[
         return {**result, "error": "no SOL vault"}
     vault = accounts[0]["pubkey"]
     supply = float(call("getTokenSupply", [mint])["value"]["uiAmount"] or 0)
-    sigs = window_signatures(vault, closed_at - 200, closed_at + 40, call)
+    when = drop_time(mint, closed_at, opened_at=opened_at) if opened_at is not None else drop_time(mint, closed_at)
+    start, end = (when - 20, when + 20) if when is not None else (closed_at - 200, closed_at + 40)
+    sigs = window_signatures(vault, start, end, call)
     result.update(pool=pool, sol_vault=vault, signatures_in_window=len(sigs))
-    when = drop_time(mint, closed_at)
     if when is not None:        # narrow hundreds of swaps to the few around the biggest reserve drop
         sigs = sorted((s for s in sigs if abs(s["blockTime"] - when) <= 6), key=lambda s: abs(s["blockTime"] - when))
         result["pull_located_from_pool_ticks"] = True
@@ -201,6 +204,23 @@ def autopsy(mint: str, closed_at: float, creator: str | None, *, call: Callable[
     return {**result, **pull}
 
 
+TRANSIENT = ("429", "timed out", "Temporary", "URLError", "Connection")
+
+
+def finished_mints(lines: list[str]) -> set[str]:
+    """Mints with a usable autopsy. A record that failed for a passing reason (rate limit, timeout) is not
+    finished, so the loop tries that rug again while it is still recent enough to read."""
+    done: set[str] = set()
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not any(word in str(row.get("error") or "") for word in TRANSIENT):
+            done.add(row.get("mint"))
+    return done
+
+
 def pending_rugs(done: set[str], now: float, *, min_age: float = 90.0, max_age: float = 4 * 3600.0) -> list[dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for path in glob.glob("launch_guard_grad_*_capital.json"):
@@ -216,7 +236,12 @@ def pending_rugs(done: set[str], now: float, *, min_age: float = 90.0, max_age: 
                     continue
                 if (t.get("return_pct", 0) <= RUG_PCT and t["mint"] not in done and t["mint"] not in out
                         and min_age <= now - closed <= max_age):
-                    out[t["mint"]] = {"mint": t["mint"], "closed_at": closed, "return_pct": t["return_pct"]}
+                    try:
+                        opened = datetime.fromisoformat(t["opened_at"]).timestamp()
+                    except (KeyError, ValueError):
+                        opened = None
+                    out[t["mint"]] = {"mint": t["mint"], "closed_at": closed, "opened_at": opened,
+                                      "return_pct": t["return_pct"]}
     return sorted(out.values(), key=lambda r: r["closed_at"])
 
 
@@ -244,12 +269,12 @@ def main() -> None:
             now = time.time()
             done = set()
             if out_path.exists():
-                done = {json.loads(line).get("mint") for line in out_path.read_text().splitlines() if line.strip()}
+                done = finished_mints([line for line in out_path.read_text().splitlines() if line.strip()])
             index.refresh(now)
             for rug in pending_rugs(done, now)[:3]:
                 creator = (index.info(rug["mint"]) or {}).get("creator")
                 try:
-                    record = autopsy(rug["mint"], rug["closed_at"], creator, pool_of=pool_of)
+                    record = autopsy(rug["mint"], rug["closed_at"], creator, pool_of=pool_of, opened_at=rug.get("opened_at"))
                 except Exception as exc:  # noqa: BLE001 - one bad token must not stop the loop
                     record = {"mint": rug["mint"], "closed_at": rug["closed_at"], "error": str(exc)[:160]}
                 record["return_pct"] = round(rug["return_pct"], 1)

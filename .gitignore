@@ -77,3 +77,8 @@ launch_guard_older_ticks.db*
 .away_log.md
 size_simulation_report_*.md
 .DS_Store
+
+# runtime data written by the paper books
+launch_guard_grad_latepool_refs.json
+launch_guard_grad_trimbig_takes.json
+launch_guard_old_swing_trail_meta.json

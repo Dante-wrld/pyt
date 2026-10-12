@@ -27,7 +27,11 @@ Last updated 2026-10-12 ~03:10 local (MST). Full change history: `.away_log.md` 
 * **Never `git stash -u` with live processes** (it deleted live SQLite wal/shm files once, 2026-10-01).
 * Before every commit: apply the diff in a clean `git worktree` and run the full suite
   (`python3 -m pytest -q`). Commit locally; **push only when the owner asks**.
-* `.env` and `.book_backups/` are git-ignored. `.env` holds a private Helius RPC URL: never print it or paste it.
+* `.env` and `.book_backups/` are git-ignored.
+* Prices: the recorder (`fast_prices`) uses the Jupiter API key (`FAST_PRICES_USE_KEY=1`, free plan, 10 requests
+  per 10 s); the books stay on the keyless endpoint as a fallback and read the recorder's cache first. Without the key
+  the keyless endpoint was rate limited for 2 hours on 2026-10-12 and every book stalled. Do not point the books at
+  the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
 * `scripts/status_report.py` expects **26 processes** (also sends the phone notification: running it pushes).
