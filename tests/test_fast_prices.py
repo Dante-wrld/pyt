@@ -164,3 +164,30 @@ def test_history_never_crowds_out_the_board_or_new_graduations():
     assert chosen[:3] == ["HELD", "NEWGRAD", "BOARD"]
     assert len(chosen) == 60 and chosen[3:] == sold[:57]
     assert select_mints({}, ["A"], NOW, max_age_minutes=60, cap=5, after=["A", "B"]) == ["A", "B"]
+
+
+def test_the_recorder_fetcher_uses_the_keyed_endpoint_only_when_asked(monkeypatch):
+    from solana_launch_guard import fast_prices as fp
+
+    monkeypatch.setenv("JUPITER_API_KEY", "SECRET")
+    seen = {}
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def fake_open(request, timeout, context):
+        seen["url"], seen["key"] = request.full_url, request.headers.get("X-api-key")
+        return Resp()
+
+    monkeypatch.setattr(fp.urllib.request, "urlopen", fake_open)
+    fp.BatchFetcher().fetch(["M"])
+    assert seen["url"].startswith("https://lite-api.jup.ag/") and seen["key"] is None          # books and the default: keyless
+    fp.BatchFetcher(use_key=True).fetch(["M"])
+    assert seen["url"].startswith("https://api.jup.ag/") and seen["key"] == "SECRET"

@@ -48,6 +48,7 @@ LOGGER = logging.getLogger("solana_launch_guard.fast_prices")
 
 DEFAULT_DB_PATH = "launch_guard_fast_prices.db"
 JUPITER_PRICE_URL = "https://lite-api.jup.ag/price/v3?ids="
+JUPITER_KEYED_PRICE_URL = "https://api.jup.ag/price/v3?ids="
 BATCH_SIZE = 50
 MAX_BACKOFF_SECONDS = 20.0   # was 60: a minute of silence is too long while positions are open
 
@@ -298,16 +299,23 @@ class FastPriceStore:
 
 
 class BatchFetcher:
-    def __init__(self, timeout_seconds: float = 15.0) -> None:
+    """One Jupiter price request per call. With `use_key` (the recorder only, FAST_PRICES_USE_KEY=1) it uses the
+    keyed endpoint and the JUPITER_API_KEY from the environment (10 requests per 10 s on the free plan), which
+    keeps the shared price cache fresh while the keyless lite endpoint is rate limited for everyone."""
+
+    def __init__(self, timeout_seconds: float = 15.0, use_key: bool = False) -> None:
         import certifi
 
         self._ssl = ssl.create_default_context(cafile=certifi.where())
         self._timeout = timeout_seconds
+        self._key = os.getenv("JUPITER_API_KEY", "") if use_key else ""
 
     def fetch(self, mints: Sequence[str]) -> Any:
+        headers = {"Accept": "application/json", "User-Agent": "launch-guard-fast"}
+        if self._key:
+            headers["x-api-key"] = self._key
         request = urllib.request.Request(
-            JUPITER_PRICE_URL + ",".join(mints),
-            headers={"Accept": "application/json", "User-Agent": "launch-guard-fast"})
+            (JUPITER_KEYED_PRICE_URL if self._key else JUPITER_PRICE_URL) + ",".join(mints), headers=headers)
         with urllib.request.urlopen(
             request, timeout=self._timeout, context=self._ssl
         ) as response:
@@ -364,7 +372,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     snapshot_path = os.getenv(
         "RECOMMENDATION_SNAPSHOT_PATH", "launch_guard_recommendations.json")
     store = FastPriceStore(args.db)
-    fetcher = BatchFetcher()
+    fetcher = BatchFetcher(use_key=_env_float("FAST_PRICES_USE_KEY", 0.0) > 0)
     interval, last_prune = base, 0.0
     LOGGER.warning("fast prices: %s every %gs, tokens under %g min old, up to %d",
                    args.db, base, max_age, cap)
