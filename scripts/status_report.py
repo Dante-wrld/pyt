@@ -46,7 +46,7 @@ procs = int(subprocess.run("pgrep -f '[s]olana_launch_guard|[c]oin_tracker.py' |
 if procs != 24:
     alerts.append(f"{procs}/24 processes running")
 tb = []
-for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "old_swing_trail_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "grad_late_shadow", "grad_trim_shadow", "grad_trimlite_shadow", "grad_trimbig_shadow", "grad_runner_shadow", "graduation_crosscheck", "creator_watch", "pool_ticks", "older_tokens",
+for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "old_swing_trail_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "grad_late_shadow", "grad_trim_shadow", "grad_trimlite_shadow", "grad_trimbig_shadow", "grad_runner_shadow", "graduation_crosscheck", "rug_autopsy", "pool_ticks", "older_tokens",
              "fast_prices", "eval_tracker"):
     try:
         lines = open(f"{name}.log", errors="ignore").readlines()[-300:]
