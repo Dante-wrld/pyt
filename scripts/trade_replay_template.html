@@ -125,6 +125,6 @@ $('bk').onchange=function(){for(var i=0;i<L.length;i++)if(L[i].short==this.value
 $('pv').onclick=function(){load((cur+L.length-1)%L.length)};$('nx').onclick=function(){load((cur+1)%L.length)};
 window.addEventListener('resize',draw);
 fetch('data.json?'+Date.now()).then(function(r){return r.json()}).then(function(d){DATA=d;L=d.trades;if(!L.length){$('cap').textContent='No closed trades with price data yet.';return}
-$('upd').textContent='Updated '+d.made_text+'. Worst and best of each book's most recent closed trades (last 4 hours, widening only when a book has fewer than two), current version only.';fill();
+$('upd').textContent='Updated '+d.made_text+'. Worst and best of the most recent closed trades of each book (last 4 hours, widening only when a book has fewer than two), current version only.';fill();
 var s=0;for(var i=0;i<L.length;i++)if(L[i].ret<=-20){s=i;break}load(s);requestAnimationFrame(tick)}).catch(function(){$('cap').textContent='Could not load the trade data.'});
 </script>
