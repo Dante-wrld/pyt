@@ -51,5 +51,9 @@
   "old-swing-trail-v1": {
     "since": "2026-10-12T05:54:57",
     "label": "v2: calm rule + typical hourly move capped at 3%, floor 10% under the peak"
+  },
+  "grad-latepool-v1": {
+    "since": "2026-10-12T09:53:17",
+    "label": "v1: grad-late entries, exits on the pool's own price updates (1 s loop)"
   }
 }
