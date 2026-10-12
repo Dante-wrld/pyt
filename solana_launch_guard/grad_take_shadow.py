@@ -178,6 +178,16 @@ class GradLatePoolCapitalBook(CapitalBook):
     )
 
 
+GRAD_TRIMCREATOR_AGENT_ID = "grad-trimcreator-v1"
+DEFAULT_GRAD_TRIMCREATOR_BOOK = "launch_guard_grad_trimcreator_capital.json"
+
+
+class GradTrimCreatorCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIMCREATOR_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 GRAD_RUNNER_AGENT_ID = "grad-runner-v1"
 DEFAULT_GRAD_RUNNER_BOOK = "launch_guard_grad_runner_capital.json"
 
@@ -201,8 +211,10 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "trimbig": (GRAD_TRIMBIG_AGENT_ID, GradTrimBigCapitalBook, "GRAD_TRIMBIG_BOOK_PATH", DEFAULT_GRAD_TRIMBIG_BOOK),
     "runner": (GRAD_RUNNER_AGENT_ID, GradRunnerCapitalBook, "GRAD_RUNNER_BOOK_PATH", DEFAULT_GRAD_RUNNER_BOOK),
     "latepool": (GRAD_LATEPOOL_AGENT_ID, GradLatePoolCapitalBook, "GRAD_LATEPOOL_BOOK_PATH", DEFAULT_GRAD_LATEPOOL_BOOK),
+    "trimcreator": (GRAD_TRIMCREATOR_AGENT_ID, GradTrimCreatorCapitalBook, "GRAD_TRIMCREATOR_BOOK_PATH",
+                    DEFAULT_GRAD_TRIMCREATOR_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -545,6 +557,9 @@ def try_entry(
     if entry_gate is not None:
         gated = entry_gate(mint)
         if gated:
+            if gated.startswith("wait: "):
+                return ("skip", {"reason": gated[6:] + " by the last attempt", "quiet": False}) if final else (
+                    "wait", {"reason": gated[6:]})
             return "skip", {"reason": gated, "quiet": False}
     if (min_pool_ticks is not None or max_pool_ticks is not None) and pool_ticks_of is not None:
         ticks = pool_ticks_of(mint, now)
@@ -708,6 +723,20 @@ def pool_move_since(mint: str, ref_at: float, now: float, *, db: str | Path | No
     if not ref or not last or not ref[0] or ref[0] <= 0 or not last[1] or float(last[0]) < ref_at:
         return None
     return (float(last[1]) / float(ref[0]) - 1) * 100
+
+
+def creator_stack_reason(late_look: dict[str, Any] | None, min_stack_pct: float) -> str | None:
+    """grad-trimcreator-v1's extra screen. At the late holder look (about +64 s) the top wallets (pool left out) of a
+    token whose creator still holds its ~79% from the curve hold 90%+ of supply. Under `min_stack_pct` the creator has
+    already sold: of 123 tokens (2026-10-12) those rugged 4 in 50 against 2 in 73, and the books' P&L on them was
+    -$10 to -$21 against +$5 to +$18. A missing look returns a 'wait: ' reason (the caller retries until its final
+    attempt, then skips)."""
+    if not late_look or late_look.get("hf_wallets_pct") is None:
+        return "wait: the late holder look is not ready"
+    share = float(late_look["hf_wallets_pct"])
+    if share < min_stack_pct:
+        return f"creator already sold: the top wallets hold {share:.0f}% at the late look (needs {min_stack_pct:g}%)"
+    return None
 
 
 def pool_exit_prices(positions: dict[str, dict[str, Any]], refs: dict[str, float], *, now: float,
@@ -1111,11 +1140,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool")
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator")
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
-           "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL"}.get(args.variant, "GRAD-TAKE")
+           "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL", "trimcreator": "GRAD-TRIMCREATOR"}.get(args.variant, "GRAD-TAKE")
     policy = grad_runner_policy() if args.variant == "runner" else grad_take_policy()
     pool_exit = args.variant == "latepool"
     pool_reference = _env_float("GRAD_LATE_POOL_REFERENCE", 1.0) > 0    # +30 s screen from the pool feed first
@@ -1285,7 +1314,19 @@ def main(argv: Sequence[str] | None = None) -> None:
                         min_buys_5m=_env_float("GRAD_TRIM_MIN_BUYS_5M", 17),
                         min_traders_5m=_env_float("GRAD_TRIM_MIN_TRADERS_5M", 15),
                         min_sells_5m=_env_float("GRAD_TRIM_MIN_SELLS_5M", 3)))
-                                 if args.variant in ("trim", "trimlite", "trimbig") else None),
+                                 if args.variant in ("trim", "trimlite", "trimbig") else
+                                 (lambda m, at=at: (trim_reason(
+                                     pool_activity(m, at), max_buys=_env_float("GRAD_TRIM_MAX_BUYS", 21),
+                                     max_sells=_env_float("GRAD_TRIM_MAX_SELLS", 6),
+                                     min_volume_ratio=_env_float("GRAD_TRIM_MIN_VOLUME_RATIO", 0.75),
+                                     snapshot=None, require_snapshot=False,
+                                     min_buys_5m=_env_float("GRAD_TRIM_MIN_BUYS_5M", 17),
+                                     min_traders_5m=_env_float("GRAD_TRIM_MIN_TRADERS_5M", 15),
+                                     min_sells_5m=_env_float("GRAD_TRIM_MIN_SELLS_5M", 3))
+                                     or creator_stack_reason(
+                                         holders.get(m, key=m + "@late") if holders is not None else None,
+                                         _env_float("GRAD_CREATOR_MIN_STACK_PCT", 80.0))))
+                                  if args.variant == "trimcreator" else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
                                   else "in the 12 s before the buy"),

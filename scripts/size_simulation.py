@@ -62,6 +62,7 @@ BOOKS = [
     ("grad-trimbig-v1", "launch_guard_grad_trimbig_capital.json", 10, False),
     ("grad-runner-v1", "launch_guard_grad_runner_capital.json", 10, False),
     ("grad-latepool-v1", "launch_guard_grad_latepool_capital.json", 10, False),
+    ("grad-trimcreator-v1", "launch_guard_grad_trimcreator_capital.json", 10, False),
 ]
 
 

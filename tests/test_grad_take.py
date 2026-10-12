@@ -789,3 +789,22 @@ def test_the_late_screen_reads_the_pool_feed_first_and_falls_back_to_jupiter(tmp
     # no pool reading: the Jupiter reference decides, as before
     assert _enter(_book(tmp_path / "b"), final=True, move_since_ref_of=lambda m: None, ref_price_of=lambda m: 1.0)[0] == "bought"
     assert _enter(_book(tmp_path / "c"), final=True, move_since_ref_of=lambda m: 1.0, ref_price_of=lambda m: None)[0] == "bought"
+
+
+def test_trimcreator_skips_a_token_whose_creator_has_already_sold_and_waits_for_the_look(tmp_path):
+    from solana_launch_guard.grad_take_shadow import (
+        GRAD_TRIMCREATOR_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, creator_stack_reason)
+
+    assert VARIANTS["trimcreator"][0] == GRAD_TRIMCREATOR_AGENT_ID and "trimcreator" in UNLIMITED_VARIANTS
+    assert creator_stack_reason({"hf_wallets_pct": 93.0}, 80.0) is None                      # the creator still holds
+    assert "creator already sold" in creator_stack_reason({"hf_wallets_pct": 14.0}, 80.0)    # only the sniper is left
+    assert creator_stack_reason({"hf_wallets_pct": 80.0}, 80.0) is None                      # boundary: needs 80%
+    assert creator_stack_reason({}, 80.0).startswith("wait: ") and creator_stack_reason(None, 80.0).startswith("wait: ")
+    book = _book(tmp_path)
+    gate = lambda m: creator_stack_reason(None, 80.0)
+    out = _enter(book, final=False, entry_gate=gate)
+    assert out[0] == "wait" and "not ready" in out[1]["reason"]                              # retried next cycle
+    out = _enter(book, final=True, entry_gate=gate)
+    assert out[0] == "skip" and "by the last attempt" in out[1]["reason"]
+    assert _enter(_book(tmp_path / "s"), final=True, entry_gate=lambda m: creator_stack_reason({"hf_wallets_pct": 14.0}, 80.0))[0] == "skip"
+    assert _enter(_book(tmp_path / "k"), final=True, entry_gate=lambda m: creator_stack_reason({"hf_wallets_pct": 93.0}, 80.0))[0] == "bought"

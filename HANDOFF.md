@@ -34,9 +34,9 @@ Last updated 2026-10-12 ~03:10 local (MST). Full change history: `.away_log.md` 
   the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **26 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **27 processes** (also sends the phone notification: running it pushes).
 
-## What is running (26 processes)
+## What is running (27 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,
@@ -50,6 +50,7 @@ Paper books (ledger `launch_guard_<name>_capital.json`):
 | grad-trim-v1 | late + trim skips + 5-minute floors | positive, 1 rug |
 | grad-trimlite-v1 | late + trim skips (busy window, falling volume), no floors | best so far, ~1 rug in 94 |
 | grad-trimbig-v1 | trimlite entries, flat +7% take (v3) | forward test vs trimlite, no rugs yet |
+| grad-trimcreator-v1 | trimlite entries + skip when the top wallets hold <80% at the late holder look (the creator already sold) | forward test vs trimlite, same tokens |
 | grad-runner-v1 | slow (>60 s) or unrecorded graduations; stop 5%, ratchet 20/12, no take | lottery test, few trades |
 | grad-latepool-v1 | late entries, exits marked by the pool's own price updates (1 s loop) | forward test vs late |
 | old-swing-v1 / old-swing-trail-v1 | older tokens, calm rule + typical hourly move <= 3%; stepped floor vs a floor always 10% under the peak | few closed trades yet |
@@ -93,7 +94,8 @@ Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1.
 
 1. Let trim, trimlite, trimbig, runner, latepool reach ~50 trades each; report the paired comparison with their
    parent on the same mints (late vs latepool; trimlite vs trimbig).
-2. Rug autopsy: read `launch_guard_rug_autopsy.jsonl` after ~10 rugs. Check whether known dumper wallets show up
+2. Creator-stack filter (grad-trimcreator-v1): on 123 tokens, top wallets <80% at the late look (the creator's ~79% stack gone) rugged 4/50 vs 2/73 and the late-family books lost $10-21 on them vs +$5-18 on the rest. Found among ~40 features on one session of data, so compare trimcreator with trimlite on the same tokens before trusting it.
+3. Rug autopsy: read `launch_guard_rug_autopsy.jsonl` after ~10 rugs. Check whether known dumper wallets show up
    in `hf_top_wallets` / `hf_late_known_dumper_pct` in the entry context; only then consider a skip rule.
 3. Old swing: compare the stepped and trailing books on tokens both took at ~30 closed trades each.
    Both books are capped at 10 open positions (`OLD_SWING_MAX_POSITIONS=10`): the 150+ / 90+ positions opened earlier are

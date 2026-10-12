@@ -27,7 +27,7 @@ INVEST = 10.0
 
 VERSIONS = {k: v for k, v in json.load(open("scripts/book_versions.json")).items() if not k.startswith("_")}
 SHORT = {"grad-shadow-v1": "grad shadow", "grad-late-v1": "grad late", "grad-trim-v1": "grad trim",
-         "grad-trimlite-v1": "grad trimlite", "grad-trimbig-v1": "grad trimbig", "grad-combo-v1": "grad combo", "grad-runner-v1": "grad runner", "grad-latepool-v1": "grad latepool", "old-swing-trail-v1": "old swing trail",
+         "grad-trimlite-v1": "grad trimlite", "grad-trimbig-v1": "grad trimbig", "grad-combo-v1": "grad combo", "grad-runner-v1": "grad runner", "grad-latepool-v1": "grad latepool", "grad-trimcreator-v1": "grad trimcreator", "old-swing-trail-v1": "old swing trail",
          "young-big-v1": "young big", "young-trail-v1": "young trail", "young-dip-v1": "young dip",
          "young-combo-v1": "young combo", "momentum-take-v1": "momentum", "old-swing-v1": "old swing",
          "copy-v1": "copy", "copy-lowliq-v1": "copy lowliq"}
