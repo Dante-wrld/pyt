@@ -88,5 +88,9 @@ Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1.
 2. Rug autopsy: read `launch_guard_rug_autopsy.jsonl` after ~10 rugs. Check whether known dumper wallets show up
    in `hf_top_wallets` / `hf_late_known_dumper_pct` in the entry context; only then consider a skip rule.
 3. Old swing: compare the stepped and trailing books on tokens both took at ~30 closed trades each.
+   Both books are capped at 10 open positions (`OLD_SWING_MAX_POSITIONS=10`): the 150+ / 90+ positions opened earlier are
+   kept on purpose as a study set for rugs and rise/fall behaviour. Do not close them. Their minute prices are copied to
+   `launch_guard_old_swing_study.db` by `scripts/archive_old_swing_paths.py` (the live tick DB prunes after 14 days);
+   re-run it every few days.
 4. If trim results hold, apply "too hot" trims to young-big (candidates from `scripts/young_trim_search.py`).
 5. Optional cost cleanup the owner may approve later: disable FEED_LAUNCHLAB, drop idle API keys.
