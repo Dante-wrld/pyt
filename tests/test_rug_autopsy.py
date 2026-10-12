@@ -48,3 +48,24 @@ def test_pending_rugs_are_new_recent_and_deep(tmp_path, monkeypatch):
     (tmp_path / "launch_guard_grad_x_capital.json").write_text(json.dumps({"agents": {"b": {"completed_trades": trades}}}))
     got = [r["mint"] for r in pending_rugs({"DONE"}, now)]
     assert got == ["RUG1"]
+
+
+def test_the_pull_is_found_among_many_swaps_by_closeness_to_the_reserve_drop():
+    from solana_launch_guard.rug_autopsy import autopsy
+
+    def fake(method, params):
+        if method == "getTokenAccountsByOwner":
+            return {"value": [{"pubkey": V}]}
+        if method == "getTokenSupply":
+            return {"value": {"uiAmount": 1_000_000.0}}
+        if method == "getSignaturesForAddress" and params[0] == V:
+            return [{"signature": f"s{i}", "blockTime": 1000 + i, "err": None} for i in range(200, -1, -1)]   # newest first
+        if method == "getSignaturesForAddress":
+            return []
+        if method == "getTransaction":
+            n = int(params[0][1:])
+            return _tx(750.0, 68.0, token=(100.0, 0.0)) if n == 100 else _tx(750.0, 749.9)
+        raise AssertionError(method)
+
+    out = autopsy("MINT", 1100.0, "CREATOR", call=fake, pool_of=lambda m: "POOL", max_txs=5, drop_time=lambda m, c: 1100.0)
+    assert out["pull_signature"] == "s100" and out["sol_taken"] == 682.0 and out["seller"] == "SELLER"

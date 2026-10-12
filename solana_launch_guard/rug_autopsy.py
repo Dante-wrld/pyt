@@ -93,7 +93,7 @@ def rpc_tx(signature: str, call: Callable[..., Any]) -> dict[str, Any] | None:
     return None
 
 
-def window_signatures(vault: str, start: float, end: float, call: Callable[..., Any], pages: int = 4) -> list[dict[str, Any]]:
+def window_signatures(vault: str, start: float, end: float, call: Callable[..., Any], pages: int = 8) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     before = None
     for _ in range(pages):
@@ -110,8 +110,28 @@ def window_signatures(vault: str, start: float, end: float, call: Callable[..., 
     return out
 
 
+def biggest_drop_time(mint: str, closed_at: float, db_path: str | Path = "launch_guard_pool_ticks.db") -> float | None:
+    """When the pool's SOL reserve fell furthest between two consecutive recorded updates near our exit (epoch
+    seconds), so the pull can be found among hundreds of swaps. None when the recorder has no ticks for it."""
+    import sqlite3
+
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+        rows = con.execute("SELECT at, quote_reserve FROM pool_ticks WHERE mint=? AND at BETWEEN ? AND ? ORDER BY at",
+                           (mint, closed_at - 200, closed_at + 40)).fetchall()
+        con.close()
+    except Exception:  # noqa: BLE001 - the recorder is optional
+        return None
+    best, when = 0.0, None
+    for (a0, q0), (a1, q1) in zip(rows, rows[1:]):
+        if q0 and (q1 - q0) / q0 < best:
+            best, when = (q1 - q0) / q0, a1
+    return when if best <= -0.05 else None
+
+
 def autopsy(mint: str, closed_at: float, creator: str | None, *, call: Callable[..., Any] = rpc_call,
-            pool_of: Callable[[str], str | None], max_txs: int = 60) -> dict[str, Any]:
+            pool_of: Callable[[str], str | None], max_txs: int = 60,
+            drop_time: Callable[[str, float], float | None] = biggest_drop_time) -> dict[str, Any]:
     result: dict[str, Any] = {"mint": mint, "closed_at": closed_at, "creator": creator}
     pool = pool_of(mint)
     if not pool:
@@ -121,8 +141,12 @@ def autopsy(mint: str, closed_at: float, creator: str | None, *, call: Callable[
         return {**result, "error": "no SOL vault"}
     vault = accounts[0]["pubkey"]
     supply = float(call("getTokenSupply", [mint])["value"]["uiAmount"] or 0)
-    sigs = window_signatures(vault, closed_at - 150, closed_at + 30, call)
+    sigs = window_signatures(vault, closed_at - 200, closed_at + 40, call)
     result.update(pool=pool, sol_vault=vault, signatures_in_window=len(sigs))
+    when = drop_time(mint, closed_at)
+    if when is not None:        # narrow hundreds of swaps to the few around the biggest reserve drop
+        sigs = sorted((s for s in sigs if abs(s["blockTime"] - when) <= 6), key=lambda s: abs(s["blockTime"] - when))
+        result["pull_located_from_pool_ticks"] = True
     txs: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for sig in sigs[:max_txs]:
         tx = rpc_tx(sig["signature"], call)
