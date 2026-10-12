@@ -46,7 +46,7 @@ Paper books (ledger `launch_guard_<name>_capital.json`):
 | Book | What it is | Status |
 |---|---|---|
 | grad-shadow-v1 | control: every fitting graduation, buy +30 s, +5%/-1%/10 min | big loser, kept as the comparison |
-| grad-late-v1 | buy +75 s with a "not already down 3%" screen | frozen, positive |
+| grad-late-v1 | buy +75 s with a "not already down 3%" screen (read from the pool feed since 2026-10-12) | positive |
 | grad-trim-v1 | late + trim skips + 5-minute floors | positive, 1 rug |
 | grad-trimlite-v1 | late + trim skips (busy window, falling volume), no floors | best so far, ~1 rug in 94 |
 | grad-trimbig-v1 | trimlite entries, flat +7% take (v3) | forward test vs trimlite, no rugs yet |
@@ -83,6 +83,10 @@ Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1.
   on grad books, holding past the +5% take (even on "rising" signals), a small runner (replay loses at every size),
   rebuying after a rug, staged entry (mixed), faster than 5 s Jupiter polling for rug protection.
 * Best flat take looks like +6-7%; +10% adds rugs. Trimbig is the live test of 7%.
+* Rugs are mostly sniper wallets that buy ~13.5% of supply in the graduation block and sell it all in one swap
+  (first sale median ~6 min; a quarter within 2 min, the ones that hit us, at only +2-4% over their cost). They
+  hold in almost every token, so their presence is not a signal. Pausing after a rug did not hold up (the control's
+  47 rugs show no clustering).
 * Old swing: tokens whose typical hourly move is >= 10% lose 15%+ about 83% of the time; the cap is 3%.
 
 ## Open work, in priority order
@@ -95,6 +99,6 @@ Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1.
    Both books are capped at 10 open positions (`OLD_SWING_MAX_POSITIONS=10`): the 150+ / 90+ positions opened earlier are
    kept on purpose as a study set for rugs and rise/fall behaviour. Do not close them. Their minute prices are copied to
    `launch_guard_old_swing_study.db` by `scripts/archive_old_swing_paths.py` (the live tick DB prunes after 14 days);
-   re-run it every few days.
+   re-run it every few days (a session job runs it every 6 hours while a Claude session is open).
 4. If trim results hold, apply "too hot" trims to young-big (candidates from `scripts/young_trim_search.py`).
 5. Optional cost cleanup the owner may approve later: disable FEED_LAUNCHLAB, drop idle API keys.

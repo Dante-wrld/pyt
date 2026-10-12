@@ -5,8 +5,8 @@
     "label": "control, reset 10-10 10:56"
   },
   "grad-late-v1": {
-    "since": "2026-10-11T02:41:24",
-    "label": "75 s buy, 10-10 19:41"
+    "since": "2026-10-12T19:03:43",
+    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: 75 s buy, 10-10 19:41"
   },
   "young-big-v1": {
     "since": "2026-10-11T05:52:00",
@@ -33,27 +33,27 @@
     "label": "v3: calm rule + typical hourly move capped at 3% (v2 calm-rule results: 7 trades +4.86)"
   },
   "grad-trim-v1": {
-    "since": "2026-10-11T18:23:41",
-    "label": "v2: + 5-minute trading floors (after 51 trades of v1: +$15.22)"
+    "since": "2026-10-12T19:03:45",
+    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: v2: + 5-minute trading floors (after 51 trades of v1: +$15.22)"
   },
   "grad-trimlite-v1": {
-    "since": "2026-10-11T19:40:20",
-    "label": "trim v1 rules: busy trim + falling-volume check, no 5-minute floors"
+    "since": "2026-10-12T19:03:48",
+    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: trim v1 rules: busy trim + falling-volume check, no 5-minute floors"
   },
   "grad-trimbig-v1": {
-    "since": "2026-10-12T03:52:25",
-    "label": "v3: trimlite entries, flat +7% take for every token (selective +10% v2 backed up: 39 trades -9.37, 3 rugs)"
+    "since": "2026-10-12T19:03:50",
+    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: v3: trimlite entries, flat +7% take for every token (selective +10% v2 backed up: 39 trades -9.37, 3 rugs)"
   },
   "grad-runner-v1": {
-    "since": "2026-10-12T04:26:03",
-    "label": "v1: slow or unrecorded graduations, 75 s buy, stop 5%, ratchet 20/12, no take"
+    "since": "2026-10-12T19:03:54",
+    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: v1: slow or unrecorded graduations, 75 s buy, stop 5%, ratchet 20/12, no take"
   },
   "old-swing-trail-v1": {
     "since": "2026-10-12T05:54:57",
     "label": "v2: calm rule + typical hourly move capped at 3%, floor 10% under the peak"
   },
   "grad-latepool-v1": {
-    "since": "2026-10-12T09:53:17",
-    "label": "v1: grad-late entries, exits on the pool's own price updates (1 s loop)"
+    "since": "2026-10-12T19:03:52",
+    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: v1: grad-late entries, exits on the pool's own price updates (1 s loop)"
   }
 }
