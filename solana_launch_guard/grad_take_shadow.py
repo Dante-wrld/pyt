@@ -480,7 +480,7 @@ def try_entry(
     window_label: str = "in the 12 s before the buy", entry_gate: Callable[[str], str | None] | None = None,
     price_check: Callable[[str, float, float], str | None] | None = None,
     ref_price_of: Callable[[str], float | None] | None = None, max_drop_since_ref_pct: float = 3.0,
-    slow_only: bool = False,
+    slow_only: bool = False, move_since_ref_of: Callable[[str], float | None] | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """Decide on one graduation. Returns ("bought" | "skip" | "wait", detail); "wait" means a
     price or the pool size is not known yet and the next cycle may try again (unless `final`).
@@ -508,7 +508,14 @@ def try_entry(
     price = prices.get(mint)
     if not price or price <= 0:
         return ("skip", {"reason": "no price", "quiet": False}) if final else ("wait", {"reason": "no price yet"})
-    if ref_price_of is not None:
+    pool_move = move_since_ref_of(mint) if move_since_ref_of is not None else None
+    if pool_move is not None:
+        # the same screen read from the pool's own updates (exact at +30 s; the recorder reads a token only every
+        # ~15 s, so the Jupiter reference was missing for about a quarter of the candidates)
+        if pool_move < -max_drop_since_ref_pct:
+            return "skip", {"reason": f"already {pool_move:+.1f}% since the normal entry time (pool feed)",
+                            "quiet": False}
+    elif ref_price_of is not None:
         # a late buy (grad-late-v1) skips a token already down since the normal entry time: most rugs have
         # happened by then (replay of 467 paths: skip if under -3%)
         ref = ref_price_of(mint)
@@ -681,6 +688,26 @@ def entry_runup_fields(mint: str, graduated_at: float, now: float, *, db: str | 
         return {}
     return {"pool_runup_since_grad_pct": round((float(last[1]) / float(first[1]) - 1) * 100, 2),
             "pool_first_tick_s": round(float(first[0]) - graduated_at, 1)}
+
+
+def pool_move_since(mint: str, ref_at: float, now: float, *, db: str | Path | None = None,
+                    within: float = 5.0) -> float | None:
+    """Percent move of the pool's own price from its update nearest `ref_at` (within `within` s) to its newest
+    update at or before `now`. None when the pool recorder has no update near `ref_at` or none since."""
+    try:
+        con = sqlite3.connect(f"file:{db or POOL_TICKS_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            ref = con.execute("SELECT price_sol FROM pool_ticks WHERE mint=? AND at BETWEEN ? AND ? "
+                              "ORDER BY ABS(at - ?) LIMIT 1", (mint, ref_at - within, ref_at + within, ref_at)).fetchone()
+            last = con.execute("SELECT at, price_sol FROM pool_ticks WHERE mint=? AND at<=? ORDER BY at DESC LIMIT 1",
+                               (mint, now)).fetchone()
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error):
+        return None
+    if not ref or not last or not ref[0] or ref[0] <= 0 or not last[1] or float(last[0]) < ref_at:
+        return None
+    return (float(last[1]) / float(ref[0]) - 1) * 100
 
 
 def pool_exit_prices(positions: dict[str, dict[str, Any]], refs: dict[str, float], *, now: float,
@@ -1091,6 +1118,7 @@ def main(argv: Sequence[str] | None = None) -> None:
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL"}.get(args.variant, "GRAD-TAKE")
     policy = grad_runner_policy() if args.variant == "runner" else grad_take_policy()
     pool_exit = args.variant == "latepool"
+    pool_reference = _env_float("GRAD_LATE_POOL_REFERENCE", 1.0) > 0    # +30 s screen from the pool feed first
     ref_path = "launch_guard_grad_latepool_refs.json"
     pool_refs = load_take_map(ref_path) if pool_exit else {}
     last_jupiter_call = 0.0
@@ -1264,6 +1292,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                     pool_ticks_of=((lambda m, _now, at=at: pool_tick_count(m, at + normal_delay + 2))
                                    if args.variant == "combo" else pool_tick_count),
                     price_check=price_check, slow_only=args.variant == "runner",
+                    move_since_ref_of=((lambda m, at=at: pool_move_since(m, at + normal_delay, time.time()))
+                                       if late_entry and pool_reference else None),
                     ref_price_of=((lambda m, at=at: price_near(FAST_PRICES_DB, m, at + normal_delay))
                                   if late_entry else None),
                     max_drop_since_ref_pct=_env_float("GRAD_LATE_MAX_DROP_PCT", 3.0))

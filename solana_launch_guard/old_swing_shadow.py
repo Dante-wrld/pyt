@@ -379,10 +379,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         return None
 
     LOGGER.warning(
-        "old-swing-v1 (paper only, a shadow: $%g per entry, no cash or slot limit): breakout and dip entries on tokens "
-        "6 h to over a year old, scaled to each token's own move, held until a profit and a turn down "
-        "(disaster stop %g%%, max hold %g days)", order_usd, _env_float("OLD_SWING_STOP_PCT", 30.0),
-        _env_float("OLD_SWING_MAX_HOLD_DAYS", 30.0))
+        "%s (paper only, $%g per entry, at most %d open): breakout and dip entries on tokens "
+        "6 h to over a year old, scaled to each token's own move, %s "
+        "(disaster stop %g%%, max hold %g days)", agent_id, order_usd, int(_env_float("OLD_SWING_MAX_POSITIONS", 300)),
+        (f"sold when the price touches a floor {trail_pct:g}% under its peak" if trail else "held until a profit and a turn down"),
+        _env_float("OLD_SWING_STOP_PCT", 30.0), _env_float("OLD_SWING_MAX_HOLD_DAYS", 30.0))
     while True:
         try:
             connection = sqlite3.connect(f"file:{OLDER_TICKS_DB}?mode=ro", uri=True, timeout=10)

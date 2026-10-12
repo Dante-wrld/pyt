@@ -766,3 +766,26 @@ def test_entry_runup_is_the_pool_price_move_from_its_first_tick_to_the_buy(tmp_p
     assert out == {"pool_runup_since_grad_pct": 4.0, "pool_first_tick_s": 22.0}
     assert entry_runup_fields("M", 1000.0, 1077.0, db=tmp_path / "missing.db") == {}
     assert entry_runup_fields("X", 1000.0, 1077.0, db=db) == {}
+
+
+def test_the_late_screen_reads_the_pool_feed_first_and_falls_back_to_jupiter(tmp_path):
+    import sqlite3
+
+    from solana_launch_guard.grad_take_shadow import pool_move_since
+
+    db = tmp_path / "t.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
+    con.executemany("INSERT INTO pool_ticks VALUES (?,?,?,?,?,?)",
+                    [(1029.0, "M", 1, 1, 1, 1.00), (1075.0, "M", 2, 1, 1, 0.95)])
+    con.commit()
+    con.close()
+    assert round(pool_move_since("M", 1030.0, 1076.0, db=db), 2) == -5.0
+    assert pool_move_since("M", 1100.0, 1101.0, db=db) is None              # nothing near the reference time
+    book = _book(tmp_path)
+    # the pool says -5%: skipped even though the Jupiter reference would pass
+    out = _enter(book, final=True, move_since_ref_of=lambda m: -5.0, ref_price_of=lambda m: 1.0)
+    assert out[0] == "skip" and "pool feed" in out[1]["reason"]
+    # no pool reading: the Jupiter reference decides, as before
+    assert _enter(_book(tmp_path / "b"), final=True, move_since_ref_of=lambda m: None, ref_price_of=lambda m: 1.0)[0] == "bought"
+    assert _enter(_book(tmp_path / "c"), final=True, move_since_ref_of=lambda m: 1.0, ref_price_of=lambda m: None)[0] == "bought"
