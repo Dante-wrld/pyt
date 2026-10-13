@@ -19,7 +19,7 @@ sys.path.insert(0, ROOT)
 OUT = "replay_out"
 NOW = time.time()
 MAX_POINTS = 110
-RETIRED = {"grad-filter-v1", "grad-combo-v1"}   # stopped books are not replayed
+RETIRED = {"grad-filter-v1", "grad-combo-v1", "grad-trimbig-v1", "grad-latepool-v1"}   # stopped books are not replayed
 WINDOWS_HOURS = (4, 12)     # worst and best come from the first window holding two trades; a book with none in 12 h is left out
 SLOW_WINDOWS_HOURS = (24,)   # old-swing closes a trade every few hours
 MAX_AGE_HOURS = 30          # a book whose newest trade is older than this is not shown

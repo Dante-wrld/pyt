@@ -42,7 +42,7 @@
   },
   "grad-trimbig-v1": {
     "since": "2026-10-12T19:03:50",
-    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: v3: trimlite entries, flat +7% take for every token (selective +10% v2 backed up: 39 trades -9.37, 3 rugs)"
+    "label": "RETIRED 2026-10-12 20:52 local (behind trimlite: 59 same tokens -6.06 vs +10.38, 4 rugs vs 1); +30 s screen read from the pool feed (was missing ~25% of candidates); before: v3: trimlite entries, flat +7% take for e"
   },
   "grad-runner-v1": {
     "since": "2026-10-12T19:03:54",
@@ -54,7 +54,7 @@
   },
   "grad-latepool-v1": {
     "since": "2026-10-12T19:03:52",
-    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: v1: grad-late entries, exits on the pool's own price updates (1 s loop)"
+    "label": "RETIRED 2026-10-12 20:52 local (behind late: 93 same tokens +0.03 vs +10.26, 5 rugs vs 2); +30 s screen read from the pool feed (was missing ~25% of candidates); before: v1: grad-late entries, exits on the pool'"
   },
   "grad-trimcreator-v1": {
     "since": "2026-10-13T01:07:22",
