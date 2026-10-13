@@ -10,10 +10,13 @@ import os
 import re
 import statistics as st
 import subprocess
+import sys
 import time
 
 os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NOW = time.time()
+sys.path.insert(0, os.getcwd())
+from solana_launch_guard.rug_stats import rug_summary, verdict  # noqa: E402
 BOOKS = [("momentum-take-v1", "launch_guard_momentum_take_capital.json", 10),
          ("young-big-v1", "launch_guard_young_big_capital.json", 10),
          ("young-trail-v1", "launch_guard_young_trail_capital.json", 10),
@@ -105,8 +108,11 @@ for name, path, per_buy in BOOKS:
     if ver:
         # figures for the book's CURRENT version only (see scripts/book_versions.json); older versions are not mixed in
         cur = [x for x in t if x["opened_at"][:19] >= ver["since"]]
+        rs = rug_summary([x["return_pct"] for x in cur], [x["realized_pnl_usd"] for x in cur])
+        rug_text = (f"{rs['rugs']} rugs (rate {rs['rate'] * 100:.1f}%, up to {rs['upper'] * 100:.1f}% at 95%, "
+                    f"break-even {rs['break_even'] * 100:.1f}%: {verdict(rs)})") if cur else "0 rugs"
         rows.append(f"{name:17s} THIS VERSION ({ver['label']}): {len(cur)} trades {pnl(cur):+7.2f}, "
-                    f"{sum(x['return_pct'] <= -20 for x in cur)} rugs | last 2h {pnl(last2h):+6.2f} | cash {cash:6.2f} open {opn}"
+                    f"{rug_text} | last 2h {pnl(last2h):+6.2f} | cash {cash:6.2f} open {opn}"
                     + (f" | {len(fake)} fake stale-price trade(s) left out" if fake else ""))
     else:
         rows.append(f"{name:17s} total {pnl(t):+7.2f} ({len(t)} trades) | since guard {pnl(since_guard):+7.2f} "

@@ -15,6 +15,10 @@ Last updated 2026-10-12 ~03:10 local (MST). Full change history: `.away_log.md` 
   book's entry, exit or filter rules change: back up its ledger, update `book_versions.json`, add a line to
   `.away_log.md`. Reset the ledger only when the owner wants old amounts gone.
 * Retire a variant that does not beat its parent after about 50 trades (keep the best two); back up, check flat.
+* Updates: run `python3 scripts/book_update.py [hours]`. It prints each book's P&L with the rug count, rug rate, the highest rate the
+  data allows (95% bound) against the break-even rate, the paired comparisons on the same tokens and the creator-screen scoreboard.
+  One rug (~$8.3) costs about 25 ordinary trades (~$0.33), so judge books by the rug bound, not P&L: a book is only 'under break-even'
+  when its bound is below break-even (about 59 clean trades at a 4% break-even). `scripts/status_report.py` prints the same fields.
 * Quote the P&L split from `tracker.log` ("PNL split": before 20:32 / since 20:32 / total) alongside book figures.
 * The owner reads on a phone: short, plain, clear updates.
 
