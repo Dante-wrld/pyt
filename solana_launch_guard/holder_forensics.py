@@ -141,7 +141,12 @@ class HolderWorker:
     def _run(self) -> None:
         while True:
             slot, mint, creator = self._queue.get()
-            self.results[slot] = holder_forensics(mint, creator=creator, call=self._call)
+            found = holder_forensics(mint, creator=creator, call=self._call)
+            if found:
+                self.results[slot] = found
+            else:
+                # a failed read (rate limit, timeout) is not remembered: the next request() queues it again
+                self._queued.discard(slot)
             if len(self.results) > 2000:
                 for old in list(self.results)[:500]:
                     self.results.pop(old, None)

@@ -808,3 +808,34 @@ def test_trimcreator_skips_a_token_whose_creator_has_already_sold_and_waits_for_
     assert out[0] == "skip" and "by the last attempt" in out[1]["reason"]
     assert _enter(_book(tmp_path / "s"), final=True, entry_gate=lambda m: creator_stack_reason({"hf_wallets_pct": 14.0}, 80.0))[0] == "skip"
     assert _enter(_book(tmp_path / "k"), final=True, entry_gate=lambda m: creator_stack_reason({"hf_wallets_pct": 93.0}, 80.0))[0] == "bought"
+
+
+def test_trimcreator_uses_the_look_just_before_the_buy_and_waits_briefly_for_it():
+    from solana_launch_guard.grad_take_shadow import newest_holder_look
+
+    class Holders:
+        def __init__(self, looks):
+            self.looks = looks
+
+        def get(self, mint, key=None):
+            return self.looks.get(key or mint, {})
+
+    late, buy = {"hf_wallets_pct": 93.0}, {"hf_wallets_pct": 14.0}
+    assert newest_holder_look(Holders({"M@late": late, "M@buy": buy}), "M", 1000.0, 1076.0, 75.0) == buy
+    assert newest_holder_look(Holders({"M@late": late}), "M", 1000.0, 1078.0, 75.0) is None        # waits for it
+    assert newest_holder_look(Holders({"M@late": late}), "M", 1000.0, 1084.0, 75.0) == late        # then the late look
+    assert newest_holder_look(Holders({}), "M", 1000.0, 1090.0, 75.0) is None
+
+
+def test_a_failed_holder_read_is_queued_again():
+    import queue
+
+    from solana_launch_guard.holder_forensics import HolderWorker
+
+    w = HolderWorker.__new__(HolderWorker)
+    w.results, w._queued, w._queue = {}, set(), queue.Queue()
+    w.request("M", "C", key="M@late")
+    assert w._queue.qsize() == 1
+    w._queued.discard("M@late")          # what _run does after an empty (failed) read
+    w.request("M", "C", key="M@late")
+    assert w._queue.qsize() == 2

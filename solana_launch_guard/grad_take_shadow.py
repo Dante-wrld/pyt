@@ -739,6 +739,18 @@ def creator_stack_reason(late_look: dict[str, Any] | None, min_stack_pct: float)
     return None
 
 
+def newest_holder_look(holders: Any, mint: str, graduated_at: float, now: float, delay: float, *,
+                       patience: float = 8.0) -> dict[str, Any] | None:
+    """The holder look trimcreator's screen should use: the one taken just before the buy when it is ready; while
+    it is not, None (the screen waits) for up to `patience` seconds past the buy time, then the late look (~+64 s)."""
+    buy = holders.get(mint, key=mint + "@buy")
+    if buy:
+        return buy
+    if now - graduated_at < delay + patience:
+        return None
+    return holders.get(mint, key=mint + "@late") or None
+
+
 def pool_exit_prices(positions: dict[str, dict[str, Any]], refs: dict[str, float], *, now: float,
                      max_age: float = 4.0, price_of: Callable[..., float | None] = pool_tick_price) -> dict[str, float]:
     """grad-latepool-v1 marks each open position by the pool's own price: the entry price times how far the pool's
@@ -1276,6 +1288,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                             index.info(mint_), at_, max_graduation_age_s=max_grad_age, min_creator_sol=min_creator_sol,
                             max_creator_launches=max_launches) is None:
                         holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@late")
+                        if args.variant == "trimcreator" and now - at_ >= delay - 3:
+                            # trimcreator's screen also looks again just before the buy (a creator can sell in
+                            # the ~10 s between the late look and the buy)
+                            holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@buy")
             for at, mint in read_graduations(grad_path, now, delay):
                 if (mint in early_snaps or not early_after <= now - at < delay
                         or entry_block_reason(index.info(mint), at, max_graduation_age_s=max_grad_age,
@@ -1324,8 +1340,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                                      min_traders_5m=_env_float("GRAD_TRIM_MIN_TRADERS_5M", 15),
                                      min_sells_5m=_env_float("GRAD_TRIM_MIN_SELLS_5M", 3))
                                      or creator_stack_reason(
-                                         holders.get(m, key=m + "@late") if holders is not None else None,
-                                         _env_float("GRAD_CREATOR_MIN_STACK_PCT", 80.0))))
+                                         newest_holder_look(holders, m, at, time.time(), delay) if holders is not None
+                                         else None, _env_float("GRAD_CREATOR_MIN_STACK_PCT", 80.0))))
                                   if args.variant == "trimcreator" else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
@@ -1376,6 +1392,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                                                     **(holder_log_fields(
                                                         holders.get(mint), holders.get(mint, key=mint + "@late"),
                                                         load_known_dumpers()) if holders is not None else {}),
+                                                    **({"hf_buy_wallets_pct": (holders.get(mint, key=mint + "@buy") or {}).get(
+                                                        "hf_wallets_pct")} if args.variant == "trimcreator"
+                                                       and holders is not None else {}),
                                                     **(rugcheck.get(mint) if rugcheck is not None else {})})
                 elif not detail.get("quiet"):
                     LOGGER.info("%s skipped %s: %s", tag, mint[:8], detail["reason"])
