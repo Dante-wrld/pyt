@@ -57,7 +57,7 @@
     "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: v1: grad-late entries, exits on the pool's own price updates (1 s loop)"
   },
   "grad-trimcreator-v1": {
-    "since": "2026-10-12T23:40:22",
-    "label": "v1: trimlite entries + skip when the top wallets hold <80% at the late look (creator already sold)"
+    "since": "2026-10-13T01:07:22",
+    "label": "v2: creator screen uses a second holder look just before the buy (waits up to 8 s), failed looks retried; v1 had 5 trades +2.14"
   }
 }
