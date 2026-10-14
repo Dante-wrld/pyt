@@ -38,9 +38,9 @@ Last updated 2026-10-12 ~03:10 local (MST). Full change history: `.away_log.md` 
   the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **25 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **26 processes** (also sends the phone notification: running it pushes).
 
-## What is running (25 processes)
+## What is running (26 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,
@@ -55,6 +55,7 @@ Paper books (ledger `launch_guard_<name>_capital.json`):
 | grad-trimlite-v1 | late + trim skips (busy window, falling volume), no floors | best so far, ~1 rug in 94 |
 | grad-trimbig-v1 | trimlite entries, flat +7% take | RETIRED 2026-10-12: behind trimlite (-6.06 vs +10.38 on 59 same tokens, 4 rugs vs 1); holding for 7% waits into dumps |
 | grad-trimcreator-v1 | trimlite entries + skip when the top wallets hold <80% at the late holder look (the creator already sold) | forward test vs trimlite, same tokens |
+| grad-trimlow-v1 | exactly trimlite, but +3% take when a wallet with 3+ earlier autopsy rugs (`repeat_rug_wallets`) holds 10%+ at the late holder look (`listed_wallet_take`); started 2026-10-13 ~20:47 local | forward test vs trimlite, same tokens; replay on trimlite's 47 listed-wallet trades: about -$9.7 -> -$0.5 |
 | grad-runner-v1 | slow (>60 s) or unrecorded graduations; stop 5%, ratchet 20/12, no take | lottery test, few trades |
 | grad-latepool-v1 | late entries, exits marked by the pool's own price updates (1 s loop) | RETIRED 2026-10-12: behind late (+0.03 vs +10.26 on 93 same tokens, 5 rugs vs 2) |
 | old-swing-v1 / old-swing-trail-v1 | older tokens, calm rule + typical hourly move <= 3%; stepped floor vs a floor always 10% under the peak | few closed trades yet |

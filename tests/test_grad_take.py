@@ -839,3 +839,40 @@ def test_a_failed_holder_read_is_queued_again():
     w._queued.discard("M@late")          # what _run does after an empty (failed) read
     w.request("M", "C", key="M@late")
     assert w._queue.qsize() == 2
+
+
+def _autopsy_file(tmp_path, rows):
+    path = tmp_path / "autopsy.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows) + "not json\n")
+    return str(path)
+
+
+def test_repeat_rug_wallets_counts_only_earlier_rugs_and_never_the_creator(tmp_path):
+    from solana_launch_guard.grad_take_shadow import repeat_rug_wallets
+
+    rows = ([{"seller": "A", "closed_at": 100.0 + i} for i in range(3)]
+            + [{"seller": "B", "closed_at": 100.0}, {"seller": "B", "closed_at": 101.0}]
+            + [{"seller": "C", "closed_at": 100.0 + i, "seller_is_creator": True} for i in range(4)]
+            + [{"error": "no pool"}, {"seller": None, "closed_at": 5.0}])
+    path = _autopsy_file(tmp_path, rows)
+    assert repeat_rug_wallets(path, 3) == {"A"}                       # B has two rugs, the creator never counts
+    assert repeat_rug_wallets(path, 2) == {"A", "B"}
+    assert repeat_rug_wallets(path, 3, before=102.0) == set()         # a replay knows only the rugs before the entry
+    assert repeat_rug_wallets(path, 3, before=103.0) == {"A"}
+    assert repeat_rug_wallets(str(tmp_path / "missing.jsonl"), 3) == set()
+
+
+def test_trimlow_takes_3_percent_only_when_a_listed_wallet_holds_10_percent():
+    from solana_launch_guard.grad_take_shadow import (
+        GRAD_TRIMLOW_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, listed_wallet_take)
+
+    assert VARIANTS["trimlow"][0] == GRAD_TRIMLOW_AGENT_ID and "trimlow" in UNLIMITED_VARIANTS
+    look = {"hf_top_wallets": [["CREATOR", 79.4], ["A", 14.3], ["B", 0.2]]}
+    assert listed_wallet_take(look, {"A"}) == (3.0, "A")
+    assert listed_wallet_take(look, {"B"}) == (5.0, None)             # listed but holds under 10%
+    assert listed_wallet_take(look, {"X"}) == (5.0, None)             # nobody listed: exactly trimlite
+    assert listed_wallet_take({"hf_top_wallets": [["A", 10.0]]}, {"A"}) == (3.0, "A")      # boundary: 10% counts
+    assert listed_wallet_take({"hf_top_wallets": [["A", 9.9]]}, {"A"}) == (5.0, None)
+    assert listed_wallet_take(None, {"A"}) == (5.0, None) and listed_wallet_take({}, {"A"}) == (5.0, None)
+    assert listed_wallet_take(look, {"A"}, small=5.0, low=2.0) == (2.0, "A")
+    assert listed_wallet_take(look, set()) == (5.0, None)

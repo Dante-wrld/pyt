@@ -59,5 +59,9 @@
   "grad-trimcreator-v1": {
     "since": "2026-10-13T01:07:22",
     "label": "v2: creator screen uses a second holder look just before the buy (waits up to 8 s), failed looks retried; v1 had 5 trades +2.14"
+  },
+  "grad-trimlow-v1": {
+    "since": "2026-10-14T03:47:03",
+    "label": "v1 new 2026-10-13 20:5x local: exactly trimlite, but +3% take when a wallet with 3+ earlier autopsy rugs holds 10%+ at the late holder look"
   }
 }
