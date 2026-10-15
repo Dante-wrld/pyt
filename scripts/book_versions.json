@@ -29,8 +29,8 @@
     "label": "RETIRED 2026-10-15 02:25 local (owner: no edge, -15.68 on 87 trades, 4 rugs); calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
   },
   "old-swing-v1": {
-    "since": "2026-10-12T05:54:57",
-    "label": "v3: calm rule + typical hourly move capped at 3% (v2 calm-rule results: 7 trades +4.86)"
+    "since": "2026-10-15T09:51:21",
+    "label": "v4 2026-10-15 02:50 local: dip buy removed (breakouts only); before: v3: calm rule + typical hourly move capped at 3% (v2 calm-rule results: 7 trades +4.86)"
   },
   "grad-trim-v1": {
     "since": "2026-10-12T19:03:45",
@@ -49,8 +49,8 @@
     "label": "RETIRED 2026-10-15 02:25 local (-27.66 on 69 trades, 5 rugs, behind its parent); +30 s screen read from the pool feed (was missing ~25% of candidates); before: v1: slow or unrecorded graduations, 75 s buy, stop 5%, ratchet 20/12, no take"
   },
   "old-swing-trail-v1": {
-    "since": "2026-10-12T05:54:57",
-    "label": "v2: calm rule + typical hourly move capped at 3%, floor 10% under the peak"
+    "since": "2026-10-15T09:51:21",
+    "label": "v3 2026-10-15 02:50 local: dip buy removed (breakouts only); before: v2: calm rule + typical hourly move capped at 3%, floor 10% under the peak"
   },
   "grad-latepool-v1": {
     "since": "2026-10-12T19:03:52",

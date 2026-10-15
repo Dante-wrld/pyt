@@ -67,6 +67,7 @@ trimlow's live data (42 tokens with the +3% take, 0 rugs, +$10.03 vs trimlite's 
 wallet trigger has not caught a rug yet, so skipping or halving those tokens would only give up profit. wallet_take_tracker.py
 (scripts/, writes wallet_take_report.md) shows 2w3nD9Vd (on the rug list) is the one wallet whose tokens do better with a 10% take.
 
+2026-10-15: old swing dip buy removed (OLD_SWING_ALLOW_DIP, default off); young books now log 5-minute trading (flow_* columns in the entry context via jupiter_flow_fields).
 Retired 2026-10-15 (stopped, ledgers backed up in .book_backups): grad-runner-v1 (-27.66 on 69 trades) and momentum-take-v1 (-15.68 on 87).
 Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1, grad-latepool-v1.
 

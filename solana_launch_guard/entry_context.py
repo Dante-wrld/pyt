@@ -294,13 +294,57 @@ def latest_volume_m5(db_path: str | Path, mint: str, now: float) -> float | None
         return None
 
 
+JUPITER_FLOW_URL = "https://lite-api.jup.ag/tokens/v2/search?query="
+
+
+def jupiter_flow_fields(mint: str, *, fetch: Callable[[str], Any] | None = None) -> dict[str, Any]:
+    """Who was trading the token in the last 5 minutes, from Jupiter's token API (one call per logged entry):
+    traders, buys, sells, net buyers, buy volume, the buy share of trades, holders and Jupiter's liquidity. Research
+    columns for the young and swing books, which gate on price and liquidity only. Empty when the API fails; never
+    raises."""
+    def default_fetch(url: str) -> Any:
+        import ssl
+        import urllib.request
+
+        import certifi
+
+        request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "launch-guard-flow"})
+        with urllib.request.urlopen(request, timeout=8, context=ssl.create_default_context(
+                cafile=certifi.where())) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        rows = (fetch or default_fetch)(JUPITER_FLOW_URL + mint)
+        token = next((t for t in rows or [] if isinstance(t, dict) and t.get("id") == mint), None)
+    except Exception as exc:  # noqa: BLE001 - research data only; the entry stands
+        LOGGER.info("flow fields for %s failed: %s", str(mint)[:8], exc)
+        return {}
+    if token is None:
+        return {}
+    m5 = token.get("stats5m") or {}
+    buys, sells = m5.get("numBuys"), m5.get("numSells")
+    share = None
+    if isinstance(buys, (int, float)) and isinstance(sells, (int, float)) and buys + sells > 0:
+        share = round(buys / (buys + sells), 3)
+    volume = m5.get("buyVolume")
+    return {
+        "flow_traders_5m": m5.get("numTraders"), "flow_buys_5m": buys, "flow_sells_5m": sells,
+        "flow_net_buyers_5m": m5.get("numNetBuyers"),
+        "flow_buy_volume_5m": round(float(volume)) if isinstance(volume, (int, float)) else None,
+        "flow_buy_share": share, "flow_holders": token.get("holderCount"),
+        "flow_jup_liquidity_usd": round(float(token["liquidity"])) if isinstance(token.get("liquidity"), (int, float)) else None,
+    }
+
+
 def record_entry(
     path: str | Path, agent_id: str, entry: dict[str, Any], *,
     db_path: str | Path = "launch_guard.db",
     fast_db_path: str | Path = "launch_guard_fast_prices.db",
     now: float | None = None,
+    flow_fn: Callable[[str], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Append one line describing this entry and return it."""
+    """Append one line describing this entry and return it. `flow_fn(mint)` (jupiter_flow_fields) adds the
+    last 5 minutes' trading columns."""
     at = time.time() if now is None else now
     created = entry.get("pair_created_at_ms")
     pair_age = ((at * 1000 - float(created)) / 60_000
@@ -327,6 +371,8 @@ def record_entry(
             entry_premium(fast_db_path, str(entry.get("mint")),
                           float(entry.get("price") or 0), at)),
     }
+    if flow_fn is not None:
+        line.update(flow_fn(str(entry.get("mint"))) or {})
     try:
         with Path(path).open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(line) + "\n")

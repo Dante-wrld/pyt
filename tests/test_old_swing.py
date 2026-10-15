@@ -195,3 +195,15 @@ def test_scale_cap_blocks_volatile_tokens_only_when_set():
     assert passes_scale(11.4, 0.0) and passes_scale(25.0, 0.0)          # no cap: everything passes
     assert passes_scale(0.3, 3.0) and passes_scale(3.0, 3.0)
     assert not passes_scale(3.1, 3.0) and not passes_scale(11.35, 3.0)
+
+
+def test_the_dip_buy_can_be_switched_off_and_is_off_by_default_in_the_cycle(monkeypatch):
+    rising = [100.0 + i * 0.1 for i in range(200)] + [100.0 + 200 * 0.1 - 6.0] * 60
+    assert entry_signal(rising, 1.0, 5.0) == "dip"
+    assert entry_signal(rising, 1.0, 5.0, allow_dip=False) is None
+    import inspect
+
+    from solana_launch_guard import old_swing_shadow
+
+    src = inspect.getsource(old_swing_shadow.run_cycle)
+    assert 'OLD_SWING_ALLOW_DIP", 0.0' in src and "allow_dip=allow_dip" in src

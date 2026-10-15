@@ -15,7 +15,8 @@ Entries (one position per token, no re-entry within OLD_SWING_COOLDOWN_HOURS = 2
   breakout  the previous 120 minutes stayed inside a range of at most 3u, and the price breaks above
             the range's high by 1u (accumulation, then a confirmed break);
   dip       the price is at least 3u under the last 4 hours' high while the 24-hour change is not
-            below -10% (a pullback inside a token that is not collapsing).
+            below -10% (a pullback inside a token that is not collapsing). OFF since 2026-10-15
+            (OLD_SWING_ALLOW_DIP=1 turns it back on).
 Both need: fresh data (under 3 minutes old), at least 120 minutes of history, the mint and freeze
 authorities not live where known, and the top holders not above OLD_SWING_MAX_TOP_HOLDERS_PCT (70).
 
@@ -98,7 +99,7 @@ def typical_move(changes_1h: Sequence[float | None], *, floor: float | None = No
     return min(max(statistics.median(values), low), high)
 
 
-def entry_signal(prices: Sequence[float], scale: float, change_24h: float | None) -> str | None:
+def entry_signal(prices: Sequence[float], scale: float, change_24h: float | None, *, allow_dip: bool = True) -> str | None:
     """"breakout", "dip" or None for a token whose last price is prices[-1] (one price a minute,
     oldest first, at least 121 of them). See the module docstring for the rules."""
     if len(prices) < 121 or scale <= 0:
@@ -109,7 +110,7 @@ def entry_signal(prices: Sequence[float], scale: float, change_24h: float | None
     if low > 0 and (high / low - 1) * 100 <= 3 * scale and price >= high * (1 + scale / 100):
         return "breakout"
     recent = prices[-240:]
-    if (1 - price / max(recent)) * 100 >= 3 * scale and (change_24h is None or change_24h >= -10.0):
+    if allow_dip and (1 - price / max(recent)) * 100 >= 3 * scale and (change_24h is None or change_24h >= -10.0):
         return "dip"
     return None
 
@@ -254,6 +255,9 @@ def run_cycle(
     max_entry_change = _env_float("OLD_SWING_MAX_ENTRY_CHANGE_24H_PCT", 0.0)
     max_positions = int(_env_float("OLD_SWING_MAX_POSITIONS", 300))
     max_entry_scale = _env_float("OLD_SWING_MAX_ENTRY_SCALE_PCT", 0.0)
+    # 2026-10-15: the dip buy is off. Replayed over 6 days of ticks (1,168 tokens) it lost -3.2% a trade with stepped
+    # floors (-$92) and -3.7% with the 10% trail (-$125), and no buyer/seller activity feature rescued it.
+    allow_dip = _env_float("OLD_SWING_ALLOW_DIP", 0.0) > 0
     fresh = latest_rows(connection, now - 180)
     account = (book.load() or {}).get("agents", {}).get(agent_id, {})
     positions = dict(account.get("positions", {}))
@@ -297,7 +301,7 @@ def run_cycle(
         scale = typical_move(changes)
         if scale is None or len(prices) < 121 or not passes_scale(scale, max_entry_scale):
             continue
-        signal = entry_signal(prices, scale, row[4])
+        signal = entry_signal(prices, scale, row[4], allow_dip=allow_dip)
         if signal is None:
             continue
         price, liquidity = float(row[2]), float(row[3] or 0)
@@ -379,7 +383,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         return None
 
     LOGGER.warning(
-        "%s (paper only, $%g per entry, at most %d open): breakout and dip entries on tokens "
+        "%s (paper only, $%g per entry, at most %d open): breakout entries (dips only with OLD_SWING_ALLOW_DIP=1) on tokens "
         "6 h to over a year old, scaled to each token's own move, %s "
         "(disaster stop %g%%, max hold %g days)", agent_id, order_usd, int(_env_float("OLD_SWING_MAX_POSITIONS", 300)),
         (f"sold when the price touches a floor {trail_pct:g}% under its peak" if trail else "held until a profit and a turn down"),

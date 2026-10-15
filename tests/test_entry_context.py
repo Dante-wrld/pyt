@@ -400,3 +400,23 @@ def test_a_moving_token_still_shows_its_volatility(tmp_path):
               (now - 8, 1.10), (now - 3, 1.00)]
     db = _gap_db(tmp_path, stored, (now - 2, 1.00))
     assert recent_volatility(db, "M", now) > 5.0
+
+
+def test_flow_fields_come_from_jupiters_five_minute_stats_and_never_raise(tmp_path):
+    from solana_launch_guard.entry_context import jupiter_flow_fields, record_entry
+
+    rows = [{"id": "M", "holderCount": 321, "liquidity": 54321.7,
+             "stats5m": {"numTraders": 40, "numBuys": 30, "numSells": 10, "numNetBuyers": 12, "buyVolume": 4567.8}}]
+    flow = jupiter_flow_fields("M", fetch=lambda url: rows)
+    assert flow == {"flow_traders_5m": 40, "flow_buys_5m": 30, "flow_sells_5m": 10, "flow_net_buyers_5m": 12,
+                    "flow_buy_volume_5m": 4568, "flow_buy_share": 0.75, "flow_holders": 321,
+                    "flow_jup_liquidity_usd": 54322}
+    assert jupiter_flow_fields("OTHER", fetch=lambda url: rows) == {}                  # not in the answer
+    assert jupiter_flow_fields("M", fetch=lambda url: (_ for _ in ()).throw(OSError("down"))) == {}
+    assert jupiter_flow_fields("M", fetch=lambda url: [{"id": "M"}])["flow_buy_share"] is None   # no stats yet
+    path = tmp_path / "ctx.jsonl"
+    line = record_entry(path, "young-big-v1", {"mint": "M", "symbol": "S"}, db_path=tmp_path / "x.db",
+                        fast_db_path=tmp_path / "y.db", flow_fn=lambda mint: {"flow_buys_5m": 7})
+    assert line["flow_buys_5m"] == 7 and json.loads(path.read_text())["flow_buys_5m"] == 7
+    plain = record_entry(path, "young-big-v1", {"mint": "M"}, db_path=tmp_path / "x.db", fast_db_path=tmp_path / "y.db")
+    assert "flow_buys_5m" not in plain                                                  # off unless a book asks for it

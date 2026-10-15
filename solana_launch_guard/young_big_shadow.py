@@ -65,6 +65,7 @@ from .entry_context import (
     context_path,
     entry_premium,
     exit_context_path,
+    jupiter_flow_fields,
     lookups_enabled,
     recent_volatility,
     record_entry,
@@ -213,7 +214,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             if result["entry"]:
                 entry = result["entry"]
                 if venue_lookup is not None:
-                    record_entry(context_path(), YOUNG_BIG_AGENT_ID, entry)
+                    record_entry(context_path(), YOUNG_BIG_AGENT_ID, entry, flow_fn=jupiter_flow_fields)
                 LOGGER.info("YOUNG-BIG BUY %s %s @ %s (board %s, venue %s)%s",
                             entry["symbol"], entry["decision"], entry["price"],
                             entry["board_price"], entry.get("venue"),
