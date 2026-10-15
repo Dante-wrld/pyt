@@ -62,6 +62,11 @@ Paper books (ledger `launch_guard_<name>_capital.json`):
 | momentum-take-v1, young-big/trail/dip/combo-v1 | young-token books | nearly idle |
 | copy-v1, copy-lowliq-v1 | follow leader buys, 120 s max hold | small, $5 trades |
 
+2026-10-15 notes: young-combo-v1 v3 (re-buy skips a token up >3% in the last minute). trimdump / trimhalf were NOT built:
+trimlow's live data (42 tokens with the +3% take, 0 rugs, +$10.03 vs trimlite's +$16.53 on the same tokens) shows the repeat-rug
+wallet trigger has not caught a rug yet, so skipping or halving those tokens would only give up profit. wallet_take_tracker.py
+(scripts/, writes wallet_take_report.md) shows 2w3nD9Vd (on the rug list) is the one wallet whose tokens do better with a 10% take.
+
 Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1, grad-latepool-v1.
 
 ## Where things are

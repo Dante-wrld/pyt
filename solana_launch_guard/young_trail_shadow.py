@@ -221,6 +221,16 @@ def combo_policy() -> ShadowRecoveryPolicy:
     return dataclasses.replace(policy, stop_loss_pct=stop)
 
 
+def rebuy_prior_rise_block(rise: float | None, limit: float) -> str | None:
+    """Why young-combo-v1 / young-aged-v1 must not re-buy now, or None. The same rule as their normal entry: a token up
+    more than `limit` % over the last minute is skipped. An unreadable change passes (a re-buy only exists because the
+    token was being polled). All 6 of young-combo's re-buys to 2026-10-15 made -$11.82 (1 rug, -97%) against +$9.54 for
+    its 15 normal entries; the one rug was a re-buy at +12.5% in 60 s."""
+    if limit > 0 and rise is not None and rise > limit:
+        return f"up {rise:.0f}% over the last minute (limit {limit:g}%)"
+    return None
+
+
 def entry_window(variant: str) -> tuple[float, float, float]:
     """(minimum token age, maximum token age in minutes, maximum rise over the last minute in %)
     for a young variant. young-combo-v1 and young-aged-v1 skip a token up more than
@@ -400,6 +410,14 @@ def main(argv: Sequence[str] | None = None) -> None:
                                 review["state"], review["reasons"][-1])
             if watcher is not None and watcher.active:
                 for trigger in watcher.step(jupiter_prices(watcher.mints())):
+                    if combo:
+                        # young-combo's normal entry skips a token up more than max_rise in the last minute; the
+                        # re-buy used to bypass that (its KnightDog re-buy, +12.5% in 60 s, was a -97% rug)
+                        blocked = rebuy_prior_rise_block(change_over_last_minute(
+                            FAST_PRICES_DB, trigger["mint"], time.time()), max_rise)
+                        if blocked:
+                            LOGGER.info("YOUNG-REBUY skipped %s: %s", str(trigger["mint"])[:8], blocked)
+                            continue
                     opened = execute_rebuy(book, agent_id, trigger, order_usd=order_usd,
                                            max_open=max_open)
                     if opened is not None:

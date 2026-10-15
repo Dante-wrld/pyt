@@ -21,8 +21,8 @@
     "label": "calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
   },
   "young-combo-v1": {
-    "since": "2026-10-12T20:06:16",
-    "label": "calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
+    "since": "2026-10-15T09:07:32",
+    "label": "v3 2026-10-15 02:07 local: the re-buy now skips a token up more than 3% in the last minute (the same rule as the normal entry); before: calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52; v2 had 17 trades -3.25, re-buys 6 trades -11.82 vs 15 normal entries +9.54"
   },
   "momentum-take-v1": {
     "since": "2026-10-12T20:06:16",

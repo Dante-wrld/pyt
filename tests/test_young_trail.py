@@ -476,3 +476,13 @@ def test_combo_has_its_own_stop_and_minimum_age(monkeypatch):
     import pytest
     with pytest.raises(ValueError):
         combo_policy()
+
+
+def test_the_merged_books_do_not_rebuy_a_token_that_is_up_more_than_the_limit_in_the_last_minute():
+    from solana_launch_guard.young_trail_shadow import rebuy_prior_rise_block
+
+    assert "up 14% over the last minute" in rebuy_prior_rise_block(14.0, 3.0)       # like the KnightDog re-buy (+12.5%)
+    assert rebuy_prior_rise_block(3.0, 3.0) is None                                   # boundary: the limit itself passes
+    assert rebuy_prior_rise_block(-4.0, 3.0) is None and rebuy_prior_rise_block(0.0, 3.0) is None
+    assert rebuy_prior_rise_block(None, 3.0) is None                                  # unreadable passes
+    assert rebuy_prior_rise_block(50.0, 0.0) is None                                  # limit 0 = off
