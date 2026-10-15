@@ -52,7 +52,12 @@ PUBLIC_WS = "wss://api.mainnet-beta.solana.com"
 
 
 class TickStore:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, keep_seconds: float | None = None, prune_every: float = 3600.0) -> None:
+        # rows older than keep_seconds are deleted at most once per prune_every from flush(): pruning only at startup
+        # let the file grow ~850 MB a day while the recorder ran for days (2026-10-15, 91% disk)
+        self.keep_seconds = keep_seconds
+        self.prune_every = prune_every
+        self.last_prune = 0.0
         self.db = sqlite3.connect(str(path), timeout=10)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute(
@@ -65,7 +70,11 @@ class TickStore:
     def add(self, row: tuple[Any, ...]) -> None:
         self.pending.append(row)
 
-    def flush(self) -> int:
+    def flush(self, now: float | None = None) -> int:
+        now = time.time() if now is None else now
+        if self.keep_seconds and now - self.last_prune >= self.prune_every:
+            self.last_prune = now
+            self.prune(now - self.keep_seconds)
         if not self.pending:
             return 0
         rows, self.pending = self.pending, []
@@ -342,8 +351,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--db", default=os.getenv("POOL_TICKS_DB", DEFAULT_TICKS_DB))
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    store = TickStore(args.db)
-    store.prune(time.time() - _env_float("POOL_TICKS_KEEP_DAYS", 7.0) * 86400)
+    store = TickStore(args.db, keep_seconds=_env_float("POOL_TICKS_KEEP_DAYS", 7.0) * 86400)
+    store.flush()                                      # prunes once at startup, then hourly from the loop's flushes
     http = os.getenv("SOLANA_RPC_HTTP_URL", "https://api.mainnet-beta.solana.com")
     ws_url = os.getenv("SOLANA_RPC_WS_URL") or (
         http.replace("https://", "wss://").replace("http://", "ws://"))

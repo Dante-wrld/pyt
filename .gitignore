@@ -81,4 +81,8 @@ size_simulation_report_*.md
 # runtime data written by the paper books
 launch_guard_grad_latepool_refs.json
 launch_guard_grad_trimbig_takes.json
+launch_guard_grad_trimlow_takes.json
+# study outputs (scripts/chain_wallet_flow_test.py, scripts/wallet_take_tracker.py)
+chain_flow_cache.jsonl
+wallet_take_report.md
 launch_guard_old_swing_trail_meta.json

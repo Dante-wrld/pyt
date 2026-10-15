@@ -26,6 +26,7 @@ MAX_AGE_HOURS = 30          # a book whose newest trade is older than this is no
 INVEST = 10.0
 
 VERSIONS = {k: v for k, v in json.load(open("scripts/book_versions.json")).items() if not k.startswith("_")}
+RETIRED |= {k for k, v in VERSIONS.items() if "RETIRED" in v.get("label", "")}    # any book marked retired there too
 SHORT = {"grad-shadow-v1": "grad shadow", "grad-late-v1": "grad late", "grad-trim-v1": "grad trim",
          "grad-trimlite-v1": "grad trimlite", "grad-trimbig-v1": "grad trimbig", "grad-combo-v1": "grad combo", "grad-runner-v1": "grad runner", "grad-latepool-v1": "grad latepool", "grad-trimcreator-v1": "grad trimcreator", "grad-trimlow-v1": "grad trimlow", "old-swing-trail-v1": "old swing trail",
          "young-big-v1": "young big", "young-trail-v1": "young trail", "young-dip-v1": "young dip",

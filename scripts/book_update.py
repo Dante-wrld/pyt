@@ -54,7 +54,7 @@ for book in LIVE:
                 f"{s['break_even'] * 100:.1f}%: {verdict(s)})") if t else "-"
     print(f"  {book[:-3]:19s}{len(t):4d} trades {pnl:+8.2f} | {rug_text} | last {HOURS:g}h {sum(x['realized_pnl_usd'] for x in recent):+.2f} "
           f"({len(recent)}) | open {len(d.get('positions', {}))}")
-print(f"  all live books {total:+.2f} | without the control shadow {total - shadow:+.2f}")
+print(f"  all live books {total:+.2f} | without the control shadow {total - shadow:+.2f} (current versions only: retired books and a fresh version start at 0)")
 
 print("\nPAIRED (same tokens, since the newer version started)")
 for a, b in (("grad-trimlite-v1", "grad-trimcreator-v1"), ("grad-late-v1", "grad-trimlite-v1"), ("grad-trimlite-v1", "grad-trim-v1"), ("grad-trimlite-v1", "grad-trimlow-v1")):

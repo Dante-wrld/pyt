@@ -49,8 +49,9 @@ alerts, topups = [], []
 
 procs = int(subprocess.run("pgrep -f '[s]olana_launch_guard|[c]oin_tracker.py' | wc -l",
                            shell=True, capture_output=True, text=True).stdout.strip() or 0)
-if procs != 24:
-    alerts.append(f"{procs}/24 processes running")
+EXPECTED_PROCS = 24      # keep in step with HANDOFF.md "What is running"
+if procs != EXPECTED_PROCS:
+    alerts.append(f"{procs}/{EXPECTED_PROCS} processes running")
 tb = []
 for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "old_swing_trail_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "grad_late_shadow", "grad_trim_shadow", "grad_trimlite_shadow", "grad_runner_shadow", "grad_trimcreator_shadow", "grad_trimlow_shadow", "graduation_crosscheck", "rug_autopsy", "holder_watch", "pool_ticks", "older_tokens",
              "fast_prices", "eval_tracker"):
@@ -92,6 +93,8 @@ except (OSError, IndexError, AttributeError):
 
 rows, push_books = [], []
 for name, path, per_buy in BOOKS:
+    if "RETIRED" in VERSIONS.get(name, {}).get("label", ""):
+        continue                      # stopped books: no rows, no top-up alerts
     d = json.load(open(path))["agents"][name]
     all_trades = d.get("completed_trades", [])
     # a stale Jupiter price on a brand-new token booked +190% in seconds (2026-10-09, never real): left out
@@ -123,13 +126,13 @@ for name, path, per_buy in BOOKS:
     if opn == 0 and cash < per_buy and name != "swing-v1":
         topups.append(f"{name} cash ${cash:.2f} below the ${per_buy} per-buy size with nothing open")
 
-print(f"STATUS {dt.datetime.now().strftime('%a %H:%M')} | procs {procs}/22 | feed disconnects since 15:39 restart {disc} | graduations logged {grad}")
+print(f"STATUS {dt.datetime.now().strftime('%a %H:%M')} | procs {procs}/{EXPECTED_PROCS} | feed disconnects since the app last subscribed {disc} | graduations logged {grad}")
 print(f"coin_tracker ({stamp}): {split}")
 print("\n".join(rows))
 tot = split.split("total ")[-1] if split else "?"
 health = "OK" if not alerts else "ALERT"
-print(f"PUSH: {health} {dt.datetime.now().strftime('%H:%M')} total P&L {tot} | last 2h: {' '.join(push_books)} | {procs}/24 up | grad {grad}"[:195])
-print(f"LOG: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} | scheduled phone report | {health} procs {procs}/24 feed disconnects {disc} graduations {grad} | {split} | " + " ; ".join(r.split(' | ')[0] for r in rows))
+print(f"PUSH: {health} {dt.datetime.now().strftime('%H:%M')} total P&L {tot} | last 2h: {' '.join(push_books)} | {procs}/{EXPECTED_PROCS} up | grad {grad}"[:195])
+print(f"LOG: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} | scheduled phone report | {health} procs {procs}/{EXPECTED_PROCS} feed disconnects {disc} graduations {grad} | {split} | " + " ; ".join(r.split(' | ')[0] for r in rows))
 for a in alerts:
     print("ALERT:", a)
 for t_ in topups:

@@ -219,13 +219,17 @@ def main(argv: list[str] | None = None) -> None:
     min_age = _env_float("OLDER_TOKENS_MIN_AGE_HOURS", 6.0)
     min_liquidity = _env_float("OLDER_TOKENS_MIN_LIQUIDITY_USD", 50_000.0)
     store = TickStore(args.db)
-    store.prune(time.time() - _env_float("OLDER_TOKENS_KEEP_DAYS", 14.0) * 86400)
+    keep = _env_float("OLDER_TOKENS_KEEP_DAYS", 14.0) * 86400
     LOGGER.warning("older tokens: %s every %gs, age >= %g h, liquidity >= $%g, lists %s",
                    args.db, interval, min_age, min_liquidity, ", ".join(LISTS))
     delay = interval
+    last_prune = 0.0
     while True:
         try:
             now = time.time()
+            if now - last_prune >= 3600:      # hourly, not only at startup (the recorder runs for days)
+                last_prune = now
+                store.prune(now - keep)
             chosen = select_older(fetch_lists(fetch), now, min_age_hours=min_age, min_liquidity=min_liquidity)
             rows = [tick_row(token, now, src) for token, src in chosen.values()]
             LOGGER.info("older tokens: %d recorded", store.add(rows))

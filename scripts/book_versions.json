@@ -63,5 +63,29 @@
   "grad-trimlow-v1": {
     "since": "2026-10-14T03:47:03",
     "label": "v1 new 2026-10-13 20:5x local: exactly trimlite, but +3% take when a wallet with 3+ earlier autopsy rugs holds 10%+ at the late holder look"
+  },
+  "young-step-v1": {
+    "since": "2026-10-01T00:00:00",
+    "label": "RETIRED earlier (no process running; listed so reports skip it)"
+  },
+  "young-guard-v1": {
+    "since": "2026-10-01T00:00:00",
+    "label": "RETIRED earlier (no process running; listed so reports skip it)"
+  },
+  "young-rebuy-v1": {
+    "since": "2026-10-01T00:00:00",
+    "label": "RETIRED earlier (no process running; listed so reports skip it)"
+  },
+  "young-aged-v1": {
+    "since": "2026-10-01T00:00:00",
+    "label": "RETIRED earlier (no process running; listed so reports skip it)"
+  },
+  "grad-take-v1": {
+    "since": "2026-10-01T00:00:00",
+    "label": "RETIRED earlier (no process running; listed so reports skip it)"
+  },
+  "grad-solo-v1": {
+    "since": "2026-10-01T00:00:00",
+    "label": "RETIRED earlier (no process running; listed so reports skip it)"
   }
 }

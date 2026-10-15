@@ -1,7 +1,7 @@
 # Handoff: PYT paper-trading bot (`solana_launch_guard`)
 
 Read this first if you are taking over from Claude (or from the previous agent). Everything here is **paper only**.
-Last updated 2026-10-12 ~03:10 local (MST). Full change history: `.away_log.md` (untracked, never commit it).
+Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` (untracked, never commit it).
 
 ## Goal and rules from the owner
 
@@ -47,28 +47,26 @@ Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every
 `eval_tracker`, `rug_autopsy` and `holder_watch` (research logging only: `launch_guard_rug_autopsy.jsonl`, `launch_guard_holder_watch.jsonl`).
 Paper books (ledger `launch_guard_<name>_capital.json`):
 
-| Book | What it is | Status |
+| Book | What it is | Status (2026-10-15 06:00 local) |
 |---|---|---|
-| grad-shadow-v1 | control: every fitting graduation, buy +30 s, +5%/-1%/10 min | big loser, kept as the comparison |
-| grad-late-v1 | buy +75 s with a "not already down 3%" screen (read from the pool feed since 2026-10-12) | positive |
-| grad-trim-v1 | late + trim skips + 5-minute floors | positive, 1 rug |
-| grad-trimlite-v1 | late + trim skips (busy window, falling volume), no floors | best so far, ~1 rug in 94 |
-| grad-trimbig-v1 | trimlite entries, flat +7% take | RETIRED 2026-10-12: behind trimlite (-6.06 vs +10.38 on 59 same tokens, 4 rugs vs 1); holding for 7% waits into dumps |
-| grad-trimcreator-v1 | trimlite entries + skip when the top wallets hold <80% at the late holder look (the creator already sold) | forward test vs trimlite, same tokens |
-| grad-trimlow-v1 | exactly trimlite, but +3% take when a wallet with 3+ earlier autopsy rugs (`repeat_rug_wallets`) holds 10%+ at the late holder look (`listed_wallet_take`); started 2026-10-13 ~20:47 local | forward test vs trimlite, same tokens; replay on trimlite's 47 listed-wallet trades: about -$9.7 -> -$0.5 |
-| grad-runner-v1 | slow (>60 s) or unrecorded graduations; stop 5%, ratchet 20/12, no take | lottery test, few trades |
-| grad-latepool-v1 | late entries, exits marked by the pool's own price updates (1 s loop) | RETIRED 2026-10-12: behind late (+0.03 vs +10.26 on 93 same tokens, 5 rugs vs 2) |
-| old-swing-v1 / old-swing-trail-v1 | older tokens, calm rule + typical hourly move <= 3%; stepped floor vs a floor always 10% under the peak | few closed trades yet |
-| momentum-take-v1, young-big/trail/dip/combo-v1 | young-token books | nearly idle |
+| grad-shadow-v1 | control: every fitting graduation, buy +30 s, +5%/-1%/10 min | big loser (-$162, 96 rugs), kept as the comparison |
+| grad-late-v1 | buy +75 s with a "not already down 3%" screen (read from the pool feed since 2026-10-12) | about break-even, 27 rugs |
+| grad-trim-v1 | late + trim skips + 5-minute floors (needs Jupiter's 5-minute stats) | +$37 on 179, 4 rugs; cleanest per trade |
+| grad-trimlite-v1 | late + trim skips (busy window, falling volume), no floors | lead book: +$57 on 352, 9 rugs, under break-even |
+| grad-trimcreator-v1 | trimlite entries + skip when the top wallets hold <80% at the late holder look (the creator already sold) | +$22 on 198; screen not proven |
+| grad-trimlow-v1 | exactly trimlite, but +3% take when a wallet with 3+ earlier autopsy rugs (`repeat_rug_wallets`) holds 10%+ at the late holder look (`listed_wallet_take`) | behind trimlite on the same tokens (+$18 vs +$25 on 161); owner undecided on retiring |
+| old-swing-v1 / old-swing-trail-v1 | older tokens, breakouts only since 2026-10-15 (dip buy off); stepped floor vs a floor 10% under the peak | idle; positions opened before 2026-10-12 are a study set, never close them by hand |
+| young-big/trail/dip/combo-v1 | young-token books; entries log `flow_*` 5-minute trading columns since 2026-10-15 | nearly idle; no edge found for 3-12 min tokens |
 | copy-v1, copy-lowliq-v1 | follow leader buys, 120 s max hold | small, $5 trades |
 
-2026-10-15 notes: young-combo-v1 v3 (re-buy skips a token up >3% in the last minute). trimdump / trimhalf were NOT built:
-trimlow's live data (42 tokens with the +3% take, 0 rugs, +$10.03 vs trimlite's +$16.53 on the same tokens) shows the repeat-rug
-wallet trigger has not caught a rug yet, so skipping or halving those tokens would only give up profit. wallet_take_tracker.py
-(scripts/, writes wallet_take_report.md) shows 2w3nD9Vd (on the rug list) is the one wallet whose tokens do better with a 10% take.
-
-2026-10-15: old swing dip buy removed (OLD_SWING_ALLOW_DIP, default off); young books now log 5-minute trading (flow_* columns in the entry context via jupiter_flow_fields).
+Notes 2026-10-15: young-combo-v1 v3 (re-buy skips a token up >3% in the last minute). trimdump / trimhalf were NOT built:
+the repeat-rug wallet tokens earned money for trimlite even after the one listed-wallet rug (GuQgRvao, pulled 5 s after
+the buy), so skipping or halving them gives up profit. Study scripts (read-only): `scripts/wallet_take_tracker.py`,
+`scripts/chain_wallet_flow_test.py` (per-wallet buys from the chain: one sniper ~$20k + dust, no crowd signal at graduation),
+`scripts/old_swing_backtest.py`, `scripts/old_swing_flow_scan.py`, `scripts/old_swing_flow_signal_sim.py` (no old-swing
+signal beat costs). pool_ticks and older_tokens now prune hourly (they pruned only at startup; disk was 91% full).
 Retired 2026-10-15 (stopped, ledgers backed up in .book_backups): grad-runner-v1 (-27.66 on 69 trades) and momentum-take-v1 (-15.68 on 87).
+Retired 2026-10-12: grad-trimbig-v1 (flat +7% take, behind trimlite), grad-latepool-v1 (pool-feed exits, behind late).
 Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1, grad-latepool-v1.
 
 ## Where things are
@@ -104,15 +102,19 @@ Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1,
 
 ## Open work, in priority order
 
-1. Let trim, trimlite, trimbig, runner, latepool reach ~50 trades each; report the paired comparison with their
-   parent on the same mints (late vs latepool; trimlite vs trimbig).
-2. Creator-stack filter (grad-trimcreator-v1): on 123 tokens, top wallets <80% at the late look (the creator's ~79% stack gone) rugged 4/50 vs 2/73 and the late-family books lost $10-21 on them vs +$5-18 on the rest. Found among ~40 features on one session of data, so compare trimcreator with trimlite on the same tokens before trusting it.
-3. Rug autopsy: read `launch_guard_rug_autopsy.jsonl` after ~10 rugs. Check whether known dumper wallets show up
-   in `hf_top_wallets` / `hf_late_known_dumper_pct` in the entry context; only then consider a skip rule.
-3. Old swing: compare the stepped and trailing books on tokens both took at ~30 closed trades each.
-   Both books are capped at 10 open positions (`OLD_SWING_MAX_POSITIONS=10`): the 150+ / 90+ positions opened earlier are
-   kept on purpose as a study set for rugs and rise/fall behaviour. Do not close them. Their minute prices are copied to
-   `launch_guard_old_swing_study.db` by `scripts/archive_old_swing_paths.py` (the live tick DB prunes after 14 days);
-   re-run it every few days (a session job runs it every 6 hours while a Claude session is open).
-4. If trim results hold, apply "too hot" trims to young-big (candidates from `scripts/young_trim_search.py`).
-5. Optional cost cleanup the owner may approve later: disable FEED_LAUNCHLAB, drop idle API keys.
+1. Go-live decision (the owner's): watch trimlite over the weekend. A book is only "under break-even" while its rug
+   bound is below break-even; one rug (~$6.80) costs ~20 ordinary trades (~$0.34). Never start live without the owner.
+2. trimlow: behind trimlite on the same tokens; the owner has mixed feelings. Report the paired comparison; retire only
+   when the owner says so (back up, check flat).
+3. Creator screen (trimcreator) and the repeat-rug wallet list: keep scoring them in `scripts/book_update.py`; the list
+   (3+ autopsy rugs) only matters for pulls after the +75 s buy, and its tokens have still been profitable overall.
+4. Young books: wait for ~50 entries with the new `flow_*` columns, then test whether trading breadth separates winners.
+   The replays say neither the +15%/-10% exit nor trim's exit makes 3-12 min entries pay; a tighter stop cuts the loss.
+5. Old swing: breakouts only; the stepped and trail books still hold the pre-2026-10-12 study set (do not close it).
+   Their minute prices are archived to `launch_guard_old_swing_study.db` by `scripts/archive_old_swing_paths.py`
+   (a session job runs it every 6 hours while a Claude session is open; run it by hand every few days otherwise).
+6. Holder-look rate limits: every grad book and holder_watch call the Helius RPC for the same tokens (getTokenLargestAccounts
+   429s, ~4-6% of buys miss the late look). A shared look cache would cut the calls ~6x; not done yet.
+7. Optional cleanup the owner may approve later (touches the app, which feeds the graduations): the app logs ~870 "base
+   wallet feed unavailable" warnings a day (an EVM feed); disable FEED_LAUNCHLAB / the base feed, drop idle API keys,
+   rotate app.log and agent_cli.log (~450 MB each). launch_guard.db (3.2 GB, 7.9M notification_events) is never pruned.

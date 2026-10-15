@@ -309,7 +309,8 @@ def jupiter_flow_fields(mint: str, *, fetch: Callable[[str], Any] | None = None)
         import certifi
 
         request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "launch-guard-flow"})
-        with urllib.request.urlopen(request, timeout=8, context=ssl.create_default_context(
+        # 4 s, not 8: this runs inside the young books' loop right after a buy, before the next exit check
+        with urllib.request.urlopen(request, timeout=4, context=ssl.create_default_context(
                 cafile=certifi.where())) as response:
             return json.loads(response.read().decode("utf-8"))
 
