@@ -26,7 +26,7 @@
   },
   "momentum-take-v1": {
     "since": "2026-10-12T20:06:16",
-    "label": "calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
+    "label": "RETIRED 2026-10-15 02:25 local (owner: no edge, -15.68 on 87 trades, 4 rugs); calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
   },
   "old-swing-v1": {
     "since": "2026-10-12T05:54:57",
@@ -46,7 +46,7 @@
   },
   "grad-runner-v1": {
     "since": "2026-10-12T19:03:54",
-    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: v1: slow or unrecorded graduations, 75 s buy, stop 5%, ratchet 20/12, no take"
+    "label": "RETIRED 2026-10-15 02:25 local (-27.66 on 69 trades, 5 rugs, behind its parent); +30 s screen read from the pool feed (was missing ~25% of candidates); before: v1: slow or unrecorded graduations, 75 s buy, stop 5%, ratchet 20/12, no take"
   },
   "old-swing-trail-v1": {
     "since": "2026-10-12T05:54:57",

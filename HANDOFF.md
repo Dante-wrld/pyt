@@ -38,9 +38,9 @@ Last updated 2026-10-12 ~03:10 local (MST). Full change history: `.away_log.md` 
   the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **26 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **24 processes** (also sends the phone notification: running it pushes).
 
-## What is running (26 processes)
+## What is running (24 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,
@@ -67,6 +67,7 @@ trimlow's live data (42 tokens with the +3% take, 0 rugs, +$10.03 vs trimlite's 
 wallet trigger has not caught a rug yet, so skipping or halving those tokens would only give up profit. wallet_take_tracker.py
 (scripts/, writes wallet_take_report.md) shows 2w3nD9Vd (on the rug list) is the one wallet whose tokens do better with a 10% take.
 
+Retired 2026-10-15 (stopped, ledgers backed up in .book_backups): grad-runner-v1 (-27.66 on 69 trades) and momentum-take-v1 (-15.68 on 87).
 Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1, grad-latepool-v1.
 
 ## Where things are

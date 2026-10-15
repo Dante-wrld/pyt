@@ -49,8 +49,8 @@ alerts, topups = [], []
 
 procs = int(subprocess.run("pgrep -f '[s]olana_launch_guard|[c]oin_tracker.py' | wc -l",
                            shell=True, capture_output=True, text=True).stdout.strip() or 0)
-if procs != 26:
-    alerts.append(f"{procs}/26 processes running")
+if procs != 24:
+    alerts.append(f"{procs}/24 processes running")
 tb = []
 for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "old_swing_trail_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "grad_late_shadow", "grad_trim_shadow", "grad_trimlite_shadow", "grad_runner_shadow", "grad_trimcreator_shadow", "grad_trimlow_shadow", "graduation_crosscheck", "rug_autopsy", "holder_watch", "pool_ticks", "older_tokens",
              "fast_prices", "eval_tracker"):
@@ -128,8 +128,8 @@ print(f"coin_tracker ({stamp}): {split}")
 print("\n".join(rows))
 tot = split.split("total ")[-1] if split else "?"
 health = "OK" if not alerts else "ALERT"
-print(f"PUSH: {health} {dt.datetime.now().strftime('%H:%M')} total P&L {tot} | last 2h: {' '.join(push_books)} | {procs}/26 up | grad {grad}"[:195])
-print(f"LOG: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} | scheduled phone report | {health} procs {procs}/26 feed disconnects {disc} graduations {grad} | {split} | " + " ; ".join(r.split(' | ')[0] for r in rows))
+print(f"PUSH: {health} {dt.datetime.now().strftime('%H:%M')} total P&L {tot} | last 2h: {' '.join(push_books)} | {procs}/24 up | grad {grad}"[:195])
+print(f"LOG: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} | scheduled phone report | {health} procs {procs}/24 feed disconnects {disc} graduations {grad} | {split} | " + " ; ".join(r.split(' | ')[0] for r in rows))
 for a in alerts:
     print("ALERT:", a)
 for t_ in topups:
