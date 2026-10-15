@@ -38,13 +38,13 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
   the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **26 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **27 processes** (also sends the phone notification: running it pushes).
 
-## What is running (26 processes)
+## What is running (27 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,
-`eval_tracker`, `rug_autopsy` and `holder_watch` (research logging only: `launch_guard_rug_autopsy.jsonl`, `launch_guard_holder_watch.jsonl`).
+`eval_tracker`, `base_pools` (new Base pools every ~30 s for their first hour into `launch_guard_base_pools.db`, GeckoTerminal free API; research only, the start of a possible Base book), `rug_autopsy` and `holder_watch` (research logging only: `launch_guard_rug_autopsy.jsonl`, `launch_guard_holder_watch.jsonl`).
 Paper books (ledger `launch_guard_<name>_capital.json`):
 
 | Book | What it is | Status (2026-10-15 06:00 local) |
@@ -103,6 +103,8 @@ Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1,
 * Old swing: tokens whose typical hourly move is >= 10% lose 15%+ about 83% of the time; the cap is 3%.
 
 ## Open work, in priority order
+
+0. Base (owner wants a second chain before going live with trimlite): `base_pools` is collecting. After 3-4 days replay trimlite-style rules on `base_ticks` (entry +75 s..+5 min, +5% take, -1% stop, Uniswap fees ~1% each way so costs are higher than Solana's 1.2% round trip) and look at how Base rugs differ (honeypots, deployer dumps). No Base trading code exists; the app's EVM code only watches the owner's own wallet.
 
 1. Go-live decision (the owner's): watch trimlite over the weekend. A book is only "under break-even" while its rug
    bound is below break-even; one rug (~$6.80) costs ~20 ordinary trades (~$0.34). Never start live without the owner.
