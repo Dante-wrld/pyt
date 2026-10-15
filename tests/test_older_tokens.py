@@ -79,3 +79,15 @@ def test_an_old_database_gains_the_new_columns(tmp_path):
     store.add([tick_row(_token("NEW"), NOW, "x")])
     rows = sqlite3.connect(path).execute("SELECT mint, buy_vol5m, mint_auth_off FROM older_ticks ORDER BY at").fetchall()
     assert rows == [("OLD", None, None), ("NEW", 100.0, 1)]
+
+
+def test_old_rows_are_thinned_to_one_per_five_minutes_not_deleted(tmp_path):
+    store = TickStore(tmp_path / "o.db")
+    cols = "at, mint, price"
+    for at in (0.0, 60.0, 120.0, 299.0, 300.0, 360.0, 10_000.0):
+        store.db.execute(f"INSERT INTO older_ticks ({cols}) VALUES (?, ?, ?)", (at, "M", at))
+    store.db.commit()
+    assert store.thin(5_000.0) == 4                            # 0-300 s keeps 299 s, 300-600 s keeps 360 s
+    left = [r[0] for r in store.db.execute("SELECT at FROM older_ticks ORDER BY at")]
+    assert left == [299.0, 360.0, 10_000.0]                     # the newest row is untouched
+    assert store.thin(5_000.0) == 0

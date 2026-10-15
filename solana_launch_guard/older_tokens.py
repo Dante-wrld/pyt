@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import sqlite3
 import ssl
@@ -96,6 +97,19 @@ class TickStore:
     def prune(self, before: float) -> None:
         self.db.execute("DELETE FROM older_ticks WHERE at < ?", (before,))
         self.db.commit()
+
+    def thin(self, before: float, *, after: float = 0.0, bucket: float = 300.0) -> int:
+        """Keep only the last row of each token in each `bucket`-second slot between `after` and `before` (old rows are
+        thinned to one per 5 minutes instead of deleted, so the history stays)."""
+        lo, hi = math.floor(after / bucket) * bucket, math.floor(before / bucket) * bucket
+        if hi <= lo:
+            return 0
+        cursor = self.db.execute(
+            "DELETE FROM older_ticks WHERE at >= ? AND at < ? AND rowid NOT IN ("
+            "SELECT MAX(rowid) FROM older_ticks WHERE at >= ? AND at < ? GROUP BY mint, CAST(at / ? AS INTEGER))",
+            (lo, hi, lo, hi, bucket))
+        self.db.commit()
+        return cursor.rowcount
 
 
 def created_epoch(token: dict[str, Any]) -> float | None:
@@ -228,8 +242,9 @@ def main(argv: list[str] | None = None) -> None:
         try:
             now = time.time()
             if now - last_prune >= 3600:      # hourly, not only at startup (the recorder runs for days)
+                # rows past the keep window are thinned to one per 5 minutes, not deleted
+                store.thin(now - keep, after=0.0 if last_prune == 0.0 else now - keep - 3 * 3600)
                 last_prune = now
-                store.prune(now - keep)
             chosen = select_older(fetch_lists(fetch), now, min_age_hours=min_age, min_liquidity=min_liquidity)
             rows = [tick_row(token, now, src) for token, src in chosen.values()]
             LOGGER.info("older tokens: %d recorded", store.add(rows))

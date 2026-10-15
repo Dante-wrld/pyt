@@ -25,6 +25,7 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import os
 import sqlite3
 import ssl
@@ -52,11 +53,14 @@ PUBLIC_WS = "wss://api.mainnet-beta.solana.com"
 
 
 class TickStore:
-    def __init__(self, path: str | Path, *, keep_seconds: float | None = None, prune_every: float = 3600.0) -> None:
-        # rows older than keep_seconds are deleted at most once per prune_every from flush(): pruning only at startup
-        # let the file grow ~850 MB a day while the recorder ran for days (2026-10-15, 91% disk)
+    def __init__(self, path: str | Path, *, keep_seconds: float | None = None, prune_every: float = 3600.0,
+                 thin_bucket: float = 5.0) -> None:
+        # Rows older than keep_seconds are THINNED, not deleted: one tick per token per thin_bucket seconds is kept (the
+        # 5 s grid every study uses), at most once per prune_every from flush(). Full resolution ran ~850 MB a day and
+        # was only pruned at startup (2026-10-15, 91% disk); thinning keeps the history at a small fraction of that.
         self.keep_seconds = keep_seconds
         self.prune_every = prune_every
+        self.thin_bucket = thin_bucket
         self.last_prune = 0.0
         self.db = sqlite3.connect(str(path), timeout=10)
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -64,6 +68,8 @@ class TickStore:
             "CREATE TABLE IF NOT EXISTS pool_ticks (at REAL NOT NULL, mint TEXT NOT NULL, "
             "slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
         self.db.execute("CREATE INDEX IF NOT EXISTS idx_pool_ticks_mint ON pool_ticks(mint, at)")
+        if keep_seconds:                       # the hourly thinning reads one hour of rows by time
+            self.db.execute("CREATE INDEX IF NOT EXISTS idx_pool_ticks_at ON pool_ticks(at)")
         self.db.commit()
         self.pending: list[tuple[Any, ...]] = []
 
@@ -73,8 +79,11 @@ class TickStore:
     def flush(self, now: float | None = None) -> int:
         now = time.time() if now is None else now
         if self.keep_seconds and now - self.last_prune >= self.prune_every:
+            first = self.last_prune == 0.0
             self.last_prune = now
-            self.prune(now - self.keep_seconds)
+            cutoff = now - self.keep_seconds
+            # the first pass thins everything old; later passes only the rows that crossed the cutoff since (+ margin)
+            self.thin(cutoff, after=0.0 if first else cutoff - 3 * self.prune_every)
         if not self.pending:
             return 0
         rows, self.pending = self.pending, []
@@ -85,6 +94,19 @@ class TickStore:
     def prune(self, before: float) -> None:
         self.db.execute("DELETE FROM pool_ticks WHERE at < ?", (before,))
         self.db.commit()
+
+    def thin(self, before: float, *, after: float = 0.0) -> int:
+        """Keep only the last tick of each token in each thin_bucket-second slot between `after` and `before`."""
+        bucket = self.thin_bucket
+        lo, hi = math.floor(after / bucket) * bucket, math.floor(before / bucket) * bucket
+        if hi <= lo:
+            return 0
+        cursor = self.db.execute(
+            "DELETE FROM pool_ticks WHERE at >= ? AND at < ? AND rowid NOT IN ("
+            "SELECT MAX(rowid) FROM pool_ticks WHERE at >= ? AND at < ? GROUP BY mint, CAST(at / ? AS INTEGER))",
+            (lo, hi, lo, hi, bucket))
+        self.db.commit()
+        return cursor.rowcount
 
 
 def price_sol(base_reserve: float, quote_reserve: float) -> float | None:
@@ -352,7 +374,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     store = TickStore(args.db, keep_seconds=_env_float("POOL_TICKS_KEEP_DAYS", 7.0) * 86400)
-    store.flush()                                      # prunes once at startup, then hourly from the loop's flushes
+    store.flush()                                      # thins once at startup, then hourly from the loop's flushes
     http = os.getenv("SOLANA_RPC_HTTP_URL", "https://api.mainnet-beta.solana.com")
     ws_url = os.getenv("SOLANA_RPC_WS_URL") or (
         http.replace("https://", "wss://").replace("http://", "ws://"))

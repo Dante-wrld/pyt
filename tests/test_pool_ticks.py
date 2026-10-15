@@ -111,20 +111,24 @@ def test_the_opening_reading_gives_tokens_and_sol_in_the_pool():
     assert opening_reading(Broken(), "TV", "SV") is None
 
 
-def test_the_tick_store_prunes_old_rows_hourly_from_flush_not_only_at_startup(tmp_path):
+def test_the_tick_store_thins_old_rows_hourly_instead_of_deleting_them(tmp_path):
     from solana_launch_guard.pool_ticks import TickStore
 
     store = TickStore(tmp_path / "t.db", keep_seconds=100.0, prune_every=3600.0)
-    store.add((10.0, "M", 1, 1.0, 1.0, 1.0))
-    store.add((950.0, "M", 2, 1.0, 1.0, 1.0))
-    assert store.flush(now=1000.0) == 2                      # first flush prunes (nothing old yet), then writes
-    count = lambda: store.db.execute("SELECT COUNT(*) FROM pool_ticks").fetchone()[0]
-    assert count() == 2
-    store.flush(now=2000.0)                                  # under an hour since the last prune: nothing deleted
-    assert count() == 2
-    store.flush(now=1000.0 + 3600.0)                         # an hour later: rows older than 100 s go
-    assert count() == 0
-    plain = TickStore(tmp_path / "p.db")                     # no keep_seconds: never prunes on its own
+    for at in (10.0, 11.0, 12.5, 14.9, 15.0, 16.0, 950.0, 951.0):    # slots 10-15 s: 4 ticks, 15-20 s: 2, 950 s: 2
+        store.add((at, "M", 1, 1.0, 1.0, at))
+    store.add((11.0, "N", 1, 1.0, 1.0, 11.0))
+    assert store.flush(now=1000.0) == 9                       # first flush: thins what is old (nothing yet), then writes
+    rows = lambda: store.db.execute("SELECT mint, at FROM pool_ticks ORDER BY mint, at").fetchall()
+    assert len(rows()) == 9
+    store.flush(now=2000.0)                                   # under an hour later: untouched
+    assert len(rows()) == 9
+    store.flush(now=1000.0 + 3600.0)                          # an hour later: rows older than 100 s keep 1 per 5 s slot
+    assert rows() == [("M", 14.9), ("M", 16.0), ("M", 951.0), ("N", 11.0)]
+    store.flush(now=1000.0 + 7200.0)                          # thinning again changes nothing
+    assert len(rows()) == 4
+    plain = TickStore(tmp_path / "p.db")                      # no keep_seconds: never thins on its own
     plain.add((1.0, "M", 1, 1.0, 1.0, 1.0))
+    plain.add((2.0, "M", 1, 1.0, 1.0, 1.0))
     plain.flush(now=1e9)
-    assert plain.db.execute("SELECT COUNT(*) FROM pool_ticks").fetchone()[0] == 1
+    assert plain.db.execute("SELECT COUNT(*) FROM pool_ticks").fetchone()[0] == 2
