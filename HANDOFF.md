@@ -38,9 +38,9 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
   the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **27 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **26 processes** (also sends the phone notification: running it pushes).
 
-## What is running (27 processes)
+## What is running (26 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,
@@ -56,7 +56,6 @@ Paper books (ledger `launch_guard_<name>_capital.json`):
 | grad-trimcreator-v1 | trimlite entries + skip when the top wallets hold <80% at the late holder look (the creator already sold) | +$22 on 198; screen not proven |
 | grad-trimdump-v1 | trimlite + skip when a wallet with 3+ earlier autopsy rugs (`repeat_rug_wallets`) holds 10%+ at the holder look before the buy (`repeat_rugger_reason`; waits 8 s, falls back to `holder_watch_look`, buys if no look) | new 2026-10-15; replay on trimlite's 354 trades: skips 98, 5 of 9 rugs, +$6.03 |
 | grad-trimbigwallet-v1 | exactly trimlite, but a +15% take when a big-take wallet (`big_take_wallets`, default 2w3nD9Vd) holds 3%+ at the holder look | new 2026-10-15; replay on its 53 trimlite tokens: +9.3% a trade at +15% vs +2.2% at +5% (no exit lag in the replay, so an upper bound) |
-| grad-trimlow-v1 | exactly trimlite, but +3% take when a wallet with 3+ earlier autopsy rugs (`repeat_rug_wallets`) holds 10%+ at the late holder look (`listed_wallet_take`) | behind trimlite on the same tokens (+$18 vs +$25 on 161); owner undecided on retiring |
 | old-swing-v1 / old-swing-trail-v1 | older tokens, breakouts only since 2026-10-15 (dip buy off); stepped floor vs a floor 10% under the peak | idle; positions opened before 2026-10-12 are a study set, never close them by hand |
 | young-big/trail/dip/combo-v1 | young-token books; entries log `flow_*` 5-minute trading columns since 2026-10-15 | nearly idle; no edge found for 3-12 min tokens |
 | copy-v1, copy-lowliq-v1 | follow leader buys, 120 s max hold | small, $5 trades |
@@ -67,7 +66,7 @@ the buy), so skipping or halving them gives up profit. Study scripts (read-only)
 `scripts/chain_wallet_flow_test.py` (per-wallet buys from the chain: one sniper ~$20k + dust, no crowd signal at graduation),
 `scripts/old_swing_backtest.py`, `scripts/old_swing_flow_scan.py`, `scripts/old_swing_flow_signal_sim.py` (no old-swing
 signal beat costs). pool_ticks and older_tokens now prune hourly (they pruned only at startup; disk was 91% full).
-Retired 2026-10-15 (stopped, ledgers backed up in .book_backups): grad-runner-v1 (-27.66 on 69 trades) and momentum-take-v1 (-15.68 on 87).
+Retired 2026-10-15 (stopped, ledgers backed up in .book_backups): grad-runner-v1 (-27.66 on 69 trades), momentum-take-v1 (-15.68 on 87) and grad-trimlow-v1 (the +3% take on repeat-rugger wallets: behind trimlite on the same tokens, never met a rug; `listed_wallet_take` stays in the code for trimbigwallet).
 Retired 2026-10-12: grad-trimbig-v1 (flat +7% take, behind trimlite), grad-latepool-v1 (pool-feed exits, behind late).
 Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1, grad-latepool-v1.
 
@@ -121,8 +120,7 @@ Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1,
 
 1. Go-live decision (the owner's): watch trimlite over the weekend. A book is only "under break-even" while its rug
    bound is below break-even; one rug (~$6.80) costs ~20 ordinary trades (~$0.34). Never start live without the owner.
-2. trimlow: behind trimlite on the same tokens; the owner has mixed feelings. Report the paired comparison; retire only
-   when the owner says so (back up, check flat).
+2. trimdump vs trimlite and trimbigwallet vs trimlite on the same tokens (the weekend reports): trimdump is the rug fix, trimbigwallet the profit test.
 3. Creator screen (trimcreator) and the repeat-rug wallet list: keep scoring them in `scripts/book_update.py`; the list
    (3+ autopsy rugs) only matters for pulls after the +75 s buy, and its tokens have still been profitable overall.
 4. Young books: wait for ~50 entries with the new `flow_*` columns, then test whether trading breadth separates winners.
