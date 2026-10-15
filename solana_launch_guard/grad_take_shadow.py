@@ -198,6 +198,16 @@ class GradTrimLowCapitalBook(CapitalBook):
     )
 
 
+GRAD_TRIMDUMP_AGENT_ID = "grad-trimdump-v1"
+DEFAULT_GRAD_TRIMDUMP_BOOK = "launch_guard_grad_trimdump_capital.json"
+
+
+class GradTrimDumpCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIMDUMP_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 GRAD_RUNNER_AGENT_ID = "grad-runner-v1"
 DEFAULT_GRAD_RUNNER_BOOK = "launch_guard_grad_runner_capital.json"
 
@@ -224,8 +234,9 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "trimcreator": (GRAD_TRIMCREATOR_AGENT_ID, GradTrimCreatorCapitalBook, "GRAD_TRIMCREATOR_BOOK_PATH",
                     DEFAULT_GRAD_TRIMCREATOR_BOOK),
     "trimlow": (GRAD_TRIMLOW_AGENT_ID, GradTrimLowCapitalBook, "GRAD_TRIMLOW_BOOK_PATH", DEFAULT_GRAD_TRIMLOW_BOOK),
+    "trimdump": (GRAD_TRIMDUMP_AGENT_ID, GradTrimDumpCapitalBook, "GRAD_TRIMDUMP_BOOK_PATH", DEFAULT_GRAD_TRIMDUMP_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -786,6 +797,52 @@ def listed_wallet_take(late_look: dict[str, Any] | None, listed: set[str], *, sm
     return small, None
 
 
+def repeat_rugger_reason(look: dict[str, Any] | None, listed: set[str], *, min_hold_pct: float = 10.0,
+                         waited_out: bool = True) -> str | None:
+    """grad-trimdump-v1's extra screen: skip a token where a wallet that has already rugged us (3+ autopsied rugs,
+    repeat_rug_wallets) holds `min_hold_pct`% or more of the supply at the holder look before the buy. Replayed on
+    trimlite's 354 trades (2026-10-15, holder_watch looks, only rugs known before each entry): skipped 98 trades, 5 of
+    the 9 rugs (5 of the 6 full pulls) and +$6.03. No look yet returns a 'wait: ' reason until `waited_out`; after that
+    the token is bought without the check (a missing look must not cost the trade)."""
+    if not look or look.get("hf_top_wallets") is None:
+        return None if waited_out else "wait: the holder look is not ready"
+    for wallet, share in look.get("hf_top_wallets") or []:
+        if wallet in listed and float(share) >= min_hold_pct:
+            return f"repeat rugger {wallet[:8]} holds {float(share):.1f}% at the holder look"
+    return None
+
+
+def holder_watch_look(mint: str, graduated_at: float, now: float, *, path: str = "launch_guard_holder_watch.jsonl",
+                      min_offset: float = 45.0, tail_bytes: int = 400_000) -> dict[str, Any] | None:
+    """The newest look holder_watch (its own process, its own RPC calls) took of `mint` at least `min_offset` s after
+    graduation and before `now`, as {'hf_top_wallets': ...}; None when there is none. A fallback for the books' own
+    holder looks, which miss ~5% of buys when the RPC answers 429. Reads only the end of the file."""
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - tail_bytes))
+            lines = handle.read().decode("utf-8", errors="ignore").splitlines()
+    except OSError:
+        return None
+    best = None
+    for line in lines:
+        if mint not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        offset = float(row.get("offset_s") or 0)
+        if row.get("mint") == mint and offset >= min_offset and graduated_at + offset <= now + 1:
+            if best is None or offset > float(best.get("offset_s") or 0):
+                best = row
+    if best is None:
+        return None
+    return {"hf_top_wallets": best.get("top_wallets"), "hf_wallets_pct": best.get("wallets_pct"),
+            "hf_look_source": "holder_watch", "hf_look_offset_s": best.get("offset_s")}
+
+
 def newest_holder_look(holders: Any, mint: str, graduated_at: float, now: float, delay: float, *,
                        patience: float = 8.0) -> dict[str, Any] | None:
     """The holder look trimcreator's screen should use: the one taken just before the buy when it is ready; while
@@ -1199,12 +1256,12 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow")
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump")
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL", "trimcreator": "GRAD-TRIMCREATOR",
-           "trimlow": "GRAD-TRIMLOW"}.get(args.variant, "GRAD-TAKE")
+           "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP"}.get(args.variant, "GRAD-TAKE")
     policy = grad_runner_policy() if args.variant == "runner" else grad_take_policy()
     pool_exit = args.variant == "latepool"
     pool_reference = _env_float("GRAD_LATE_POOL_REFERENCE", 1.0) > 0    # +30 s screen from the pool feed first
@@ -1338,7 +1395,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                             index.info(mint_), at_, max_graduation_age_s=max_grad_age, min_creator_sol=min_creator_sol,
                             max_creator_launches=max_launches) is None:
                         holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@late")
-                        if args.variant == "trimcreator" and now - at_ >= delay - 3:
+                        if args.variant in ("trimcreator", "trimdump") and now - at_ >= delay - 3:
                             # trimcreator's screen also looks again just before the buy (a creator can sell in
                             # the ~10 s between the late look and the buy)
                             holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@buy")
@@ -1392,7 +1449,22 @@ def main(argv: Sequence[str] | None = None) -> None:
                                      or creator_stack_reason(
                                          newest_holder_look(holders, m, at, time.time(), delay) if holders is not None
                                          else None, _env_float("GRAD_CREATOR_MIN_STACK_PCT", 80.0))))
-                                  if args.variant == "trimcreator" else None),
+                                  if args.variant == "trimcreator" else
+                                  (lambda m, at=at: (trim_reason(
+                                      pool_activity(m, at), max_buys=_env_float("GRAD_TRIM_MAX_BUYS", 21),
+                                      max_sells=_env_float("GRAD_TRIM_MAX_SELLS", 6),
+                                      min_volume_ratio=_env_float("GRAD_TRIM_MIN_VOLUME_RATIO", 0.75),
+                                      snapshot=None, require_snapshot=False,
+                                      min_buys_5m=_env_float("GRAD_TRIM_MIN_BUYS_5M", 17),
+                                      min_traders_5m=_env_float("GRAD_TRIM_MIN_TRADERS_5M", 15),
+                                      min_sells_5m=_env_float("GRAD_TRIM_MIN_SELLS_5M", 3))
+                                      or repeat_rugger_reason(
+                                          (newest_holder_look(holders, m, at, time.time(), delay) if holders is not None
+                                           else None) or holder_watch_look(m, at, time.time()),
+                                          repeat_rug_wallets(min_rugs=int(_env_float("GRAD_TRIMDUMP_MIN_RUGS", 3))),
+                                          min_hold_pct=_env_float("GRAD_TRIMDUMP_MIN_HOLD_PCT", 10.0),
+                                          waited_out=time.time() - at >= delay + 8.0)))
+                                  if args.variant == "trimdump" else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
                                   else "in the 12 s before the buy"),

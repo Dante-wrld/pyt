@@ -38,9 +38,9 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
   the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **24 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **25 processes** (also sends the phone notification: running it pushes).
 
-## What is running (24 processes)
+## What is running (25 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,
@@ -54,6 +54,7 @@ Paper books (ledger `launch_guard_<name>_capital.json`):
 | grad-trim-v1 | late + trim skips + 5-minute floors (needs Jupiter's 5-minute stats) | +$37 on 179, 4 rugs; cleanest per trade |
 | grad-trimlite-v1 | late + trim skips (busy window, falling volume), no floors | lead book: +$57 on 352, 9 rugs, under break-even |
 | grad-trimcreator-v1 | trimlite entries + skip when the top wallets hold <80% at the late holder look (the creator already sold) | +$22 on 198; screen not proven |
+| grad-trimdump-v1 | trimlite + skip when a wallet with 3+ earlier autopsy rugs (`repeat_rug_wallets`) holds 10%+ at the holder look before the buy (`repeat_rugger_reason`; waits 8 s, falls back to `holder_watch_look`, buys if no look) | new 2026-10-15; replay on trimlite's 354 trades: skips 98, 5 of 9 rugs, +$6.03 |
 | grad-trimlow-v1 | exactly trimlite, but +3% take when a wallet with 3+ earlier autopsy rugs (`repeat_rug_wallets`) holds 10%+ at the late holder look (`listed_wallet_take`) | behind trimlite on the same tokens (+$18 vs +$25 on 161); owner undecided on retiring |
 | old-swing-v1 / old-swing-trail-v1 | older tokens, breakouts only since 2026-10-15 (dip buy off); stepped floor vs a floor 10% under the peak | idle; positions opened before 2026-10-12 are a study set, never close them by hand |
 | young-big/trail/dip/combo-v1 | young-token books; entries log `flow_*` 5-minute trading columns since 2026-10-15 | nearly idle; no edge found for 3-12 min tokens |

@@ -876,3 +876,37 @@ def test_trimlow_takes_3_percent_only_when_a_listed_wallet_holds_10_percent():
     assert listed_wallet_take(None, {"A"}) == (5.0, None) and listed_wallet_take({}, {"A"}) == (5.0, None)
     assert listed_wallet_take(look, {"A"}, small=5.0, low=2.0) == (2.0, "A")
     assert listed_wallet_take(look, set()) == (5.0, None)
+
+
+def test_trimdump_skips_a_repeat_rugger_and_never_loses_a_trade_to_a_missing_look(tmp_path):
+    from solana_launch_guard.grad_take_shadow import (
+        GRAD_TRIMDUMP_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, repeat_rugger_reason)
+
+    assert VARIANTS["trimdump"][0] == GRAD_TRIMDUMP_AGENT_ID and "trimdump" in UNLIMITED_VARIANTS
+    look = {"hf_top_wallets": [["CREATOR", 79.4], ["A", 13.3], ["B", 0.2]]}
+    assert "repeat rugger A" in repeat_rugger_reason(look, {"A"})
+    assert repeat_rugger_reason(look, {"B"}) is None                                  # listed but holds 0.2%
+    assert repeat_rugger_reason(look, set()) is None                                  # nobody listed: trimlite
+    assert repeat_rugger_reason({"hf_top_wallets": [["A", 10.0]]}, {"A"}) is not None  # boundary: 10% counts
+    assert repeat_rugger_reason(None, {"A"}, waited_out=False).startswith("wait: ")   # retried while it waits
+    assert repeat_rugger_reason(None, {"A"}, waited_out=True) is None                  # then bought without the check
+    gate = lambda m: repeat_rugger_reason(look, {"A"})
+    assert _enter(_book(tmp_path / "s"), final=True, entry_gate=gate)[0] == "skip"
+    assert _enter(_book(tmp_path / "b"), final=True, entry_gate=lambda m: repeat_rugger_reason(look, {"X"}))[0] == "bought"
+
+
+def test_holder_watch_look_reads_the_newest_finished_look_from_the_end_of_the_file(tmp_path):
+    from solana_launch_guard.grad_take_shadow import holder_watch_look
+
+    path = tmp_path / "hw.jsonl"
+    rows = [{"mint": "M", "offset_s": 31.0, "top_wallets": [["A", 13.0]], "wallets_pct": 92.0},
+            {"mint": "M", "offset_s": 61.0, "top_wallets": [["A", 13.1]], "wallets_pct": 92.5},
+            {"mint": "M", "offset_s": 76.0, "top_wallets": [["A", 0.0]], "wallets_pct": 79.0},
+            {"mint": "OTHER", "offset_s": 70.0, "top_wallets": [["Z", 50.0]], "wallets_pct": 50.0}]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows) + "broken line\n")
+    look = holder_watch_look("M", 1000.0, 1070.0, path=str(path))         # +70 s: the +76 s look is not taken yet
+    assert look["hf_top_wallets"] == [["A", 13.1]] and look["hf_look_offset_s"] == 61.0
+    assert holder_watch_look("M", 1000.0, 1080.0, path=str(path))["hf_look_offset_s"] == 76.0
+    assert holder_watch_look("M", 1000.0, 1040.0, path=str(path)) is None    # only the +31 s look: too early
+    assert holder_watch_look("NONE", 1000.0, 1080.0, path=str(path)) is None
+    assert holder_watch_look("M", 1000.0, 1080.0, path=str(tmp_path / "missing.jsonl")) is None

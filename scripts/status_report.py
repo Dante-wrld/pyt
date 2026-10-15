@@ -41,6 +41,7 @@ BOOKS = [("momentum-take-v1", "launch_guard_momentum_take_capital.json", 10),
          ("grad-latepool-v1", "launch_guard_grad_latepool_capital.json", 10),
          ("grad-trimcreator-v1", "launch_guard_grad_trimcreator_capital.json", 10),
          ("grad-trimlow-v1", "launch_guard_grad_trimlow_capital.json", 10),
+         ("grad-trimdump-v1", "launch_guard_grad_trimdump_capital.json", 10),
          ]
 VERSIONS = {k: v for k, v in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "book_versions.json"))).items()
             if not k.startswith("_")}
@@ -49,11 +50,11 @@ alerts, topups = [], []
 
 procs = int(subprocess.run("pgrep -f '[s]olana_launch_guard|[c]oin_tracker.py' | wc -l",
                            shell=True, capture_output=True, text=True).stdout.strip() or 0)
-EXPECTED_PROCS = 24      # keep in step with HANDOFF.md "What is running"
+EXPECTED_PROCS = 25      # keep in step with HANDOFF.md "What is running"
 if procs != EXPECTED_PROCS:
     alerts.append(f"{procs}/{EXPECTED_PROCS} processes running")
 tb = []
-for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "old_swing_trail_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "grad_late_shadow", "grad_trim_shadow", "grad_trimlite_shadow", "grad_runner_shadow", "grad_trimcreator_shadow", "grad_trimlow_shadow", "graduation_crosscheck", "rug_autopsy", "holder_watch", "pool_ticks", "older_tokens",
+for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "old_swing_trail_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "grad_late_shadow", "grad_trim_shadow", "grad_trimlite_shadow", "grad_runner_shadow", "grad_trimcreator_shadow", "grad_trimlow_shadow", "grad_trimdump_shadow", "graduation_crosscheck", "rug_autopsy", "holder_watch", "pool_ticks", "older_tokens",
              "fast_prices", "eval_tracker"):
     try:
         lines = open(f"{name}.log", errors="ignore").readlines()[-300:]

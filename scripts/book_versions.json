@@ -87,5 +87,9 @@
   "grad-solo-v1": {
     "since": "2026-10-01T00:00:00",
     "label": "RETIRED earlier (no process running; listed so reports skip it)"
+  },
+  "grad-trimdump-v1": {
+    "since": "2026-10-15T13:17:27",
+    "label": "v1 new 2026-10-15 06:20 local: trimlite + skip when a wallet with 3+ earlier autopsy rugs holds 10%+ at the holder look before the buy (waits up to 8 s, falls back to holder_watch's look, buys if none)"
   }
 }
