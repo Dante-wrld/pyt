@@ -70,7 +70,7 @@ Retired 2026-10-15 (stopped, ledgers backed up in .book_backups): grad-runner-v1
 Retired 2026-10-12: grad-trimbig-v1 (flat +7% take, behind trimlite), grad-latepool-v1 (pool-feed exits, behind late).
 Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1, grad-latepool-v1.
 
-## Go-live and tax checklist (owner is in the US; not tax advice)
+## Go-live and tax checklist (not tax advice)
 
 * The first real swap is the first reportable event; paper books are never reportable. Every sale or swap is a taxable
   disposal (all short term here); net losses still get reported and offset gains (plus up to $3,000 a year of other income).
@@ -80,7 +80,7 @@ Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1,
   not included, and sales of positions bought another way show as NO BASIS (cost 0) until a basis is filled in. First run
   (2026-10-15): 94 rows, 45 with no basis ($150.84 of proceeds), 14 open lots vs 32 owned_holdings.
 * Before the first live trade: one dedicated wallet for the bot, keep signatures, and see a crypto-aware CPA once (trader status,
-  how to treat rugged tokens that are still in the wallet, Arizona state tax, quarterly estimates).
+  how to treat rugged tokens that are still in the wallet, state tax, quarterly estimates).
 * Only one or two live books, and never two that trade the same tokens (a rug would hit both): trimlite is the owner's choice.
 
 ## Where things are
