@@ -28,7 +28,7 @@ INVEST = 10.0
 VERSIONS = {k: v for k, v in json.load(open("scripts/book_versions.json")).items() if not k.startswith("_")}
 RETIRED |= {k for k, v in VERSIONS.items() if "RETIRED" in v.get("label", "")}    # any book marked retired there too
 SHORT = {"grad-shadow-v1": "grad shadow", "grad-late-v1": "grad late", "grad-trim-v1": "grad trim",
-         "grad-trimlite-v1": "grad trimlite", "grad-trimbig-v1": "grad trimbig", "grad-combo-v1": "grad combo", "grad-runner-v1": "grad runner", "grad-latepool-v1": "grad latepool", "grad-trimcreator-v1": "grad trimcreator", "grad-trimlow-v1": "grad trimlow", "grad-trimdump-v1": "grad trimdump", "old-swing-trail-v1": "old swing trail",
+         "grad-trimlite-v1": "grad trimlite", "grad-trimbig-v1": "grad trimbig", "grad-combo-v1": "grad combo", "grad-runner-v1": "grad runner", "grad-latepool-v1": "grad latepool", "grad-trimcreator-v1": "grad trimcreator", "grad-trimlow-v1": "grad trimlow", "grad-trimdump-v1": "grad trimdump", "grad-trimbigwallet-v1": "grad trimbigwallet", "old-swing-trail-v1": "old swing trail",
          "young-big-v1": "young big", "young-trail-v1": "young trail", "young-dip-v1": "young dip",
          "young-combo-v1": "young combo", "momentum-take-v1": "momentum", "old-swing-v1": "old swing",
          "copy-v1": "copy", "copy-lowliq-v1": "copy lowliq"}

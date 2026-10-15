@@ -208,6 +208,27 @@ class GradTrimDumpCapitalBook(CapitalBook):
     )
 
 
+GRAD_TRIMBIGWALLET_AGENT_ID = "grad-trimbigwallet-v1"
+DEFAULT_GRAD_TRIMBIGWALLET_BOOK = "launch_guard_grad_trimbigwallet_capital.json"
+
+
+class GradTrimBigWalletCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIMBIGWALLET_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
+# Wallets whose tokens run past +5% often enough that a bigger take pays (scripts/wallet_take_tracker.py, 2026-10-15):
+# 2w3nD9Vd passed the 10%-take test in both halves on 66 graduations; on the 53 trimlite bought a +15% take replayed
+# +9.3% a trade against +2.2% at +5%. It also has 4+ autopsy rugs, so the repeat-rug screens leave it out (its tokens
+# were profitable even with those rugs). GRAD_BIG_TAKE_WALLETS overrides the list (comma separated, '' = none).
+DEFAULT_BIG_TAKE_WALLETS = "2w3nD9VdShyo1zTuoajtgQKKSRMQNPSHxHPwDwfB5Q3c"
+
+
+def big_take_wallets() -> set[str]:
+    return {w.strip() for w in os.getenv("GRAD_BIG_TAKE_WALLETS", DEFAULT_BIG_TAKE_WALLETS).split(",") if w.strip()}
+
+
 GRAD_RUNNER_AGENT_ID = "grad-runner-v1"
 DEFAULT_GRAD_RUNNER_BOOK = "launch_guard_grad_runner_capital.json"
 
@@ -235,8 +256,10 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
                     DEFAULT_GRAD_TRIMCREATOR_BOOK),
     "trimlow": (GRAD_TRIMLOW_AGENT_ID, GradTrimLowCapitalBook, "GRAD_TRIMLOW_BOOK_PATH", DEFAULT_GRAD_TRIMLOW_BOOK),
     "trimdump": (GRAD_TRIMDUMP_AGENT_ID, GradTrimDumpCapitalBook, "GRAD_TRIMDUMP_BOOK_PATH", DEFAULT_GRAD_TRIMDUMP_BOOK),
+    "trimbigwallet": (GRAD_TRIMBIGWALLET_AGENT_ID, GradTrimBigWalletCapitalBook, "GRAD_TRIMBIGWALLET_BOOK_PATH",
+                      DEFAULT_GRAD_TRIMBIGWALLET_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -1256,12 +1279,12 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump")
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet")
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL", "trimcreator": "GRAD-TRIMCREATOR",
-           "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP"}.get(args.variant, "GRAD-TAKE")
+           "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP", "trimbigwallet": "GRAD-TRIMBIGWALLET"}.get(args.variant, "GRAD-TAKE")
     policy = grad_runner_policy() if args.variant == "runner" else grad_take_policy()
     pool_exit = args.variant == "latepool"
     pool_reference = _env_float("GRAD_LATE_POOL_REFERENCE", 1.0) > 0    # +30 s screen from the pool feed first
@@ -1272,8 +1295,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     if pool_exit:
         args.interval = _env_float("GRAD_LATEPOOL_INTERVAL_SECONDS", 1.0)
     take_map_path = ("launch_guard_grad_trimlow_takes.json" if args.variant == "trimlow"
+                     else "launch_guard_grad_trimbigwallet_takes.json" if args.variant == "trimbigwallet"
                      else "launch_guard_grad_trimbig_takes.json")
-    take_map = load_take_map(take_map_path) if args.variant in ("trimbig", "trimlow") else {}
+    take_map = load_take_map(take_map_path) if args.variant in ("trimbig", "trimlow", "trimbigwallet") else {}
     big_take = _env_float("GRAD_TRIMBIG_TAKE_PCT", 10.0)
     low_take = _env_float("GRAD_TRIMLOW_TAKE_PCT", 3.0)
     policies: dict[float, ShadowRecoveryPolicy] = {}
@@ -1377,7 +1401,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             for review in close_due_positions(book, exit_prices, policy, order_usd=order_usd,
                                               cost_pct=cost_pct, now=now, agent_id=agent_id,
                                               two_peak=two_peak,
-                                              policy_for=policy_for_mint if args.variant in ("trimbig", "trimlow") else None):
+                                              policy_for=policy_for_mint if args.variant in ("trimbig", "trimlow", "trimbigwallet") else None):
                 record_exit(exit_context_path(), agent_id, review)
                 LOGGER.info("%s SELL %s %s %s", tag, review["mint"][:8], review["state"],
                             review["reasons"][-1])
@@ -1437,7 +1461,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                         min_buys_5m=_env_float("GRAD_TRIM_MIN_BUYS_5M", 17),
                         min_traders_5m=_env_float("GRAD_TRIM_MIN_TRADERS_5M", 15),
                         min_sells_5m=_env_float("GRAD_TRIM_MIN_SELLS_5M", 3)))
-                                 if args.variant in ("trim", "trimlite", "trimbig", "trimlow") else
+                                 if args.variant in ("trim", "trimlite", "trimbig", "trimlow", "trimbigwallet") else
                                  (lambda m, at=at: (trim_reason(
                                      pool_activity(m, at), max_buys=_env_float("GRAD_TRIM_MAX_BUYS", 21),
                                      max_sells=_env_float("GRAD_TRIM_MAX_SELLS", 6),
@@ -1461,7 +1485,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                                       or repeat_rugger_reason(
                                           (newest_holder_look(holders, m, at, time.time(), delay) if holders is not None
                                            else None) or holder_watch_look(m, at, time.time()),
-                                          repeat_rug_wallets(min_rugs=int(_env_float("GRAD_TRIMDUMP_MIN_RUGS", 3))),
+                                          repeat_rug_wallets(min_rugs=int(_env_float("GRAD_TRIMDUMP_MIN_RUGS", 3)))
+                                          - big_take_wallets(),
                                           min_hold_pct=_env_float("GRAD_TRIMDUMP_MIN_HOLD_PCT", 10.0),
                                           waited_out=time.time() - at >= delay + 8.0)))
                                   if args.variant == "trimdump" else None),
@@ -1512,7 +1537,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                         # autopsy rugs holds 10%+ of the supply at the late holder look
                         take, listed_hit = listed_wallet_take(
                             holders.get(mint, key=mint + "@late") if holders is not None else None,
-                            repeat_rug_wallets(min_rugs=int(_env_float("GRAD_TRIMLOW_MIN_RUGS", 3))),
+                            repeat_rug_wallets(min_rugs=int(_env_float("GRAD_TRIMLOW_MIN_RUGS", 3))) - big_take_wallets(),
                             small=policy.early_take_pct, low=low_take,
                             min_hold_pct=_env_float("GRAD_TRIMLOW_MIN_HOLD_PCT", 10.0))
                         take_map[mint] = take
@@ -1520,6 +1545,20 @@ def main(argv: Sequence[str] | None = None) -> None:
                         now_snap = {**now_snap, "take_pct": take, "listed_wallet": listed_hit}
                         LOGGER.info("%s take for %s: +%g%% (%s)", tag, mint[:8], take,
                                     "a repeat-rug wallet holds it: " + listed_hit if listed_hit else "normal")
+                    if args.variant == "trimbigwallet":
+                        # trimlite's exact entry; a +15% take when a big-take wallet holds 3%+ at the holder look
+                        look = ((holders.get(mint, key=mint + "@late") if holders is not None else None)
+                                or holder_watch_look(mint, at, now))
+                        take, big_hit = listed_wallet_take(
+                            look, big_take_wallets(), small=policy.early_take_pct,
+                            low=_env_float("GRAD_BIG_TAKE_PCT", 15.0),
+                            min_hold_pct=_env_float("GRAD_BIG_TAKE_MIN_HOLD_PCT", 3.0))
+                        take_map[mint] = take
+                        save_take_map(take_map_path, take_map)
+                        now_snap = {**now_snap, "take_pct": take, "big_take_wallet": big_hit}
+                        LOGGER.info("%s take for %s: +%g%% (%s)", tag, mint[:8], take,
+                                    "big-take wallet holds it: " + big_hit if big_hit
+                                    else "normal" if look else "normal (no holder look)")
                     record_graduate_entry(context_path(), detail, graduated_at=at,
                                           fit_before=fits.prior(mint, at), now=now, agent_id=agent_id,
                                           snapshot={**now_snap, **entry_runup_fields(mint, at, now),

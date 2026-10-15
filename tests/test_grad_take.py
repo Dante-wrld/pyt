@@ -910,3 +910,23 @@ def test_holder_watch_look_reads_the_newest_finished_look_from_the_end_of_the_fi
     assert holder_watch_look("M", 1000.0, 1040.0, path=str(path)) is None    # only the +31 s look: too early
     assert holder_watch_look("NONE", 1000.0, 1080.0, path=str(path)) is None
     assert holder_watch_look("M", 1000.0, 1080.0, path=str(tmp_path / "missing.jsonl")) is None
+
+
+def test_trimbigwallet_takes_15_percent_on_a_big_take_wallets_tokens_and_the_rug_screens_leave_it_out(monkeypatch):
+    from solana_launch_guard.grad_take_shadow import (
+        DEFAULT_BIG_TAKE_WALLETS, GRAD_TRIMBIGWALLET_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, big_take_wallets,
+        listed_wallet_take)
+
+    assert VARIANTS["trimbigwallet"][0] == GRAD_TRIMBIGWALLET_AGENT_ID and "trimbigwallet" in UNLIMITED_VARIANTS
+    monkeypatch.delenv("GRAD_BIG_TAKE_WALLETS", raising=False)
+    big = big_take_wallets()
+    assert big == {DEFAULT_BIG_TAKE_WALLETS} and DEFAULT_BIG_TAKE_WALLETS.startswith("2w3nD9Vd")
+    look = {"hf_top_wallets": [["CREATOR", 79.4], [DEFAULT_BIG_TAKE_WALLETS, 13.5]]}
+    assert listed_wallet_take(look, big, small=5.0, low=15.0, min_hold_pct=3.0) == (15.0, DEFAULT_BIG_TAKE_WALLETS)
+    assert listed_wallet_take({"hf_top_wallets": [["OTHER", 13.5]]}, big, small=5.0, low=15.0, min_hold_pct=3.0) == (5.0, None)
+    assert listed_wallet_take(None, big, small=5.0, low=15.0, min_hold_pct=3.0) == (5.0, None)
+    assert ({DEFAULT_BIG_TAKE_WALLETS, "RUGGER"} - big) == {"RUGGER"}            # the rug screens drop it
+    monkeypatch.setenv("GRAD_BIG_TAKE_WALLETS", "A, B,")
+    assert big_take_wallets() == {"A", "B"}
+    monkeypatch.setenv("GRAD_BIG_TAKE_WALLETS", "")
+    assert big_take_wallets() == set()
