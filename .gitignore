@@ -85,5 +85,6 @@ launch_guard_grad_trimlow_takes.json
 launch_guard_grad_trimbigwallet_takes.json
 # study outputs (scripts/chain_wallet_flow_test.py, scripts/wallet_take_tracker.py)
 chain_flow_cache.jsonl
+tax_export_*
 wallet_take_report.md
 launch_guard_old_swing_trail_meta.json
