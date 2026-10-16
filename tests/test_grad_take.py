@@ -994,3 +994,14 @@ def test_a_variant_can_override_the_take_and_the_stop_from_its_own_env_settings(
     assert variant_exit_policy("trimlite", base) == base                      # other books are untouched
     monkeypatch.setenv("GRAD_TRIMDUMP_STOP_PCT", "150")                       # nonsense is ignored
     assert variant_exit_policy("trimdump", base).stop_loss_pct == base.stop_loss_pct
+
+
+def test_trimquiet_skips_a_token_that_was_already_crowded_at_the_early_look():
+    from solana_launch_guard.grad_take_shadow import (
+        GRAD_TRIMQUIET_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, crowd_reason)
+
+    assert VARIANTS["trimquiet"][0] == GRAD_TRIMQUIET_AGENT_ID and "trimquiet" in UNLIMITED_VARIANTS
+    assert "crowded: 31 buys" in crowd_reason({"buys_5m": 31}, 24.0)
+    assert crowd_reason({"buys_5m": 24}, 24.0) is None and crowd_reason({"buys_5m": 10}, 24.0) is None   # boundary passes
+    assert crowd_reason(None, 24.0) is None and crowd_reason({}, 24.0) is None                          # no early look: not skipped
+    assert crowd_reason({"buys_5m": None}, 24.0) is None

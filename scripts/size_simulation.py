@@ -66,6 +66,7 @@ BOOKS = [
     ("grad-trimlow-v1", "launch_guard_grad_trimlow_capital.json", 10, False),
     ("grad-trimdump-v1", "launch_guard_grad_trimdump_capital.json", 10, False),
     ("grad-trimbigwallet-v1", "launch_guard_grad_trimbigwallet_capital.json", 10, False),
+    ("grad-trimquiet-v1", "launch_guard_grad_trimquiet_capital.json", 10, False),
 ]
 
 

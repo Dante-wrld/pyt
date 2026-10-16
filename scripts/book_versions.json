@@ -95,5 +95,9 @@
   "grad-trimbigwallet-v1": {
     "since": "2026-10-16T06:33:33",
     "label": "v3 2026-10-15 23:33 local: +15% take for 2w3nD9Vd, 5BrqtHWE and HfzLyTvZ (GRAD_BIG_TAKE_WALLETS), real 3% cost; owner: fixed ~3-day run before deciding retirement; before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:"
+  },
+  "grad-trimquiet-v1": {
+    "since": "2026-10-16T08:13:20",
+    "label": "v1 new 2026-10-16 01:15 local: trimdump (repeat-rugger skip, +10% take, -2% stop) plus a skip when the token had more than 24 buys in Jupiter's 5-min window at the +10 s early look; replay: +$54.50 vs +$41.60, positive in both halves"
   }
 }

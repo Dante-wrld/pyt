@@ -62,6 +62,7 @@ BOOKS = (
     ("GRAD_TRIMLOW_BOOK_PATH", "launch_guard_grad_trimlow_capital.json"),
     ("GRAD_TRIMDUMP_BOOK_PATH", "launch_guard_grad_trimdump_capital.json"),
     ("GRAD_TRIMBIGWALLET_BOOK_PATH", "launch_guard_grad_trimbigwallet_capital.json"),
+    ("GRAD_TRIMQUIET_BOOK_PATH", "launch_guard_grad_trimquiet_capital.json"),
     ("AGENT_CAPITAL_PATH", "launch_guard_agent_capital.json"),
     ("SWING_BOOK_PATH", "launch_guard_swing_capital.json"),
 )

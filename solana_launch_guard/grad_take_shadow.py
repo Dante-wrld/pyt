@@ -229,6 +229,16 @@ def big_take_wallets() -> set[str]:
     return {w.strip() for w in os.getenv("GRAD_BIG_TAKE_WALLETS", DEFAULT_BIG_TAKE_WALLETS).split(",") if w.strip()}
 
 
+GRAD_TRIMQUIET_AGENT_ID = "grad-trimquiet-v1"
+DEFAULT_GRAD_TRIMQUIET_BOOK = "launch_guard_grad_trimquiet_capital.json"
+
+
+class GradTrimQuietCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIMQUIET_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 GRAD_RUNNER_AGENT_ID = "grad-runner-v1"
 DEFAULT_GRAD_RUNNER_BOOK = "launch_guard_grad_runner_capital.json"
 
@@ -258,8 +268,9 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "trimdump": (GRAD_TRIMDUMP_AGENT_ID, GradTrimDumpCapitalBook, "GRAD_TRIMDUMP_BOOK_PATH", DEFAULT_GRAD_TRIMDUMP_BOOK),
     "trimbigwallet": (GRAD_TRIMBIGWALLET_AGENT_ID, GradTrimBigWalletCapitalBook, "GRAD_TRIMBIGWALLET_BOOK_PATH",
                       DEFAULT_GRAD_TRIMBIGWALLET_BOOK),
+    "trimquiet": (GRAD_TRIMQUIET_AGENT_ID, GradTrimQuietCapitalBook, "GRAD_TRIMQUIET_BOOK_PATH", DEFAULT_GRAD_TRIMQUIET_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -872,6 +883,19 @@ def listed_wallet_take(late_look: dict[str, Any] | None, listed: set[str], *, sm
     return small, None
 
 
+def crowd_reason(early: dict[str, Any] | None, max_buys: float) -> str | None:
+    """grad-trimquiet-v1's extra screen: skip a token that already had more than `max_buys` buys in Jupiter's 5-minute window
+    at the early look (about +10 s after graduation). Replayed on trimlite's 357 entries (after the repeat-rugger skip,
+    +10% take, -2% stop, real 3% cost): 12 of the 18 big losses sat in the 118 trades above 24 buys; skipping them gave
+    +$54.50 against +$41.60, positive in both halves (+$34.89 / +$19.61); cutoffs of 20 and 24 were both positive in both
+    halves, 30 and above were not. One feature picked from about 35, so this is a forward test. A token with no early look
+    (the API failed) is not skipped."""
+    buys = (early or {}).get("buys_5m")
+    if isinstance(buys, (int, float)) and buys > max_buys:
+        return f"crowded: {buys:g} buys in the 5 minutes at the early look (limit {max_buys:g})"
+    return None
+
+
 def repeat_rugger_reason(look: dict[str, Any] | None, listed: set[str], *, min_hold_pct: float = 10.0,
                          waited_out: bool = True) -> str | None:
     """grad-trimdump-v1's extra screen: skip a token where a wallet that has already rugged us (3+ autopsied rugs,
@@ -1331,12 +1355,12 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet")
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet")
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL", "trimcreator": "GRAD-TRIMCREATOR",
-           "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP", "trimbigwallet": "GRAD-TRIMBIGWALLET"}.get(args.variant, "GRAD-TAKE")
+           "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP", "trimbigwallet": "GRAD-TRIMBIGWALLET", "trimquiet": "GRAD-TRIMQUIET"}.get(args.variant, "GRAD-TAKE")
     policy = variant_exit_policy(args.variant, grad_runner_policy() if args.variant == "runner" else grad_take_policy())
     pool_exit = args.variant == "latepool"
     pool_reference = _env_float("GRAD_LATE_POOL_REFERENCE", 1.0) > 0    # +30 s screen from the pool feed first
@@ -1483,7 +1507,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                             index.info(mint_), at_, max_graduation_age_s=max_grad_age, min_creator_sol=min_creator_sol,
                             max_creator_launches=max_launches) is None:
                         holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@late")
-                        if args.variant in ("trimcreator", "trimdump") and now - at_ >= delay - 3:
+                        if args.variant in ("trimcreator", "trimdump", "trimquiet") and now - at_ >= delay - 3:
                             # trimcreator's screen also looks again just before the buy (a creator can sell in
                             # the ~10 s between the late look and the buy)
                             holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@buy")
@@ -1552,8 +1576,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                                           repeat_rug_wallets(min_rugs=int(_env_float("GRAD_TRIMDUMP_MIN_RUGS", 3)))
                                           - big_take_wallets(),
                                           min_hold_pct=_env_float("GRAD_TRIMDUMP_MIN_HOLD_PCT", 10.0),
-                                          waited_out=time.time() - at >= delay + 8.0)))
-                                  if args.variant == "trimdump" else None),
+                                          waited_out=time.time() - at >= delay + 8.0)
+                                      or (crowd_reason(early_snaps.get(m), _env_float("GRAD_TRIMQUIET_MAX_EARLY_BUYS", 24.0))
+                                          if args.variant == "trimquiet" else None)))
+                                  if args.variant in ("trimdump", "trimquiet") else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
                                   else "in the 12 s before the buy"),
