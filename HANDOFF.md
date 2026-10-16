@@ -71,6 +71,21 @@ Retired 2026-10-15 (stopped, ledgers backed up in .book_backups): grad-runner-v1
 Retired 2026-10-12: grad-trimbig-v1 (flat +7% take, behind trimlite), grad-latepool-v1 (pool-feed exits, behind late).
 Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1, grad-latepool-v1.
 
+## Real trading costs (researched 2026-10-15; this decides go-live)
+
+* PumpSwap fees since Project Ascend depend on market cap (pump.fun/docs/fees): graduates trade at about 2,500-4,500 SOL
+  market cap, where the total pool fee is 1.05-1.10% PER SIDE (creator 0.80-0.85%, LP 0.20%, protocol 0.05%).
+* Jupiter's /order route (what `execution.py` uses, api.jup.ag/swap/v2) adds a platform fee of 50 bps per side for tokens
+  under 24 hours old (10 bps otherwise; the 0.1% seen on the owner's older trades). /build charges no Jupiter fee.
+* True price impact of $10-$30 in a ~240 SOL pool is tiny (0.04-0.1%): quotes from 0.001 to 0.3 SOL differ by ~0.1%. Size is
+  not the problem; fees and the 3-5 s price drift are. (Earlier "scaling makes it worse" estimates in chat were wrong.)
+* Round trip: about 3% via /build (2.1% pool fees + ~0.9% entry drift) and about 4% via /order, against the paper books' 1.2%.
+  The quote watcher agrees (median live-minus-paper -$0.17 a $10 trade before the Jupiter fee).
+* Replay of trimlite's 409 trades on its own price paths: +$45 with the paper's 1.2%, but -$28 (/build) and -$69 (/order) at
+  real costs, and every take from +5% to +20% is negative. trimlite is NOT profitable live as built; do not go live on it.
+* `launch_guard_pool_ticks.db` price_sol (vault SOL / vault tokens) sits 7-17% under the tradable price on live pools; only
+  ratios of it (health screen, glitch guard) are safe to use.
+
 ## Go-live and tax checklist (not tax advice)
 
 * The first real swap is the first reportable event; paper books are never reportable. Every sale or swap is a taxable

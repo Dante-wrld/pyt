@@ -28,6 +28,7 @@ WSOL = "So11111111111111111111111111111111111111112"
 QUOTE_URL = "https://lite-api.jup.ag/swap/v1/quote?inputMint={i}&outputMint={o}&amount={a}&slippageBps=300"
 PRICE_URL = "https://lite-api.jup.ag/price/v3?ids=" + WSOL
 DEFAULT_OUT = "launch_guard_swap_quotes.jsonl"
+EXTRA_SIZES = (15.0, 20.0, 30.0)      # also quoted at entry and exit, to measure how the cost grows with the order size
 TOKEN_DECIMALS = 6        # pump.fun tokens
 
 
@@ -114,10 +115,18 @@ def main(argv: list[str] | None = None) -> None:
                     continue
                 sol_usd = sol_price()
                 quote = buy_quote(mint, args.order_usd, sol_usd) if sol_usd else None
-                known[mint] = {"position": pos, "quote": quote, "sol_usd": sol_usd}
+                sizes = {}
+                for size in EXTRA_SIZES:
+                    try:
+                        sizes[size] = buy_quote(mint, size, sol_usd) if sol_usd else None
+                    except Exception:  # noqa: BLE001 - a size with no route is just missing
+                        sizes[size] = None
+                known[mint] = {"position": pos, "quote": quote, "sol_usd": sol_usd, "sizes": sizes}
                 opened = datetime.fromisoformat(str(pos["opened_at"])).timestamp()
                 row = {"kind": "entry", "at": time.time(), "mint": mint, "delay_s": round(time.time() - opened, 1),
-                       "sol_usd": sol_usd, **(quote or {}), **(compare_entry(pos, quote) if quote else {})}
+                       "sol_usd": sol_usd, **(quote or {}), **(compare_entry(pos, quote) if quote else {}),
+                       "by_size": {str(int(sz)): {"impact_pct": q["impact_pct"], "eff_price_usd": q["eff_price_usd"]}
+                                   for sz, q in sizes.items() if q}}
                 write(args.out, row)
                 LOGGER.info("entry %s: live vs paper %s%%", mint[:8], row.get("entry_gap_pct"))
             closed = [m for m in known if m not in positions]
@@ -134,8 +143,18 @@ def main(argv: list[str] | None = None) -> None:
                 except Exception as exc:  # noqa: BLE001 - a drained pool may have no route
                     sq = {"error": str(exc)[:120], "usd_out": None}
                 closed_at = datetime.fromisoformat(str(trade["closed_at"])).timestamp()
+                by_size = {}
+                for sz, q in (info.get("sizes") or {}).items():
+                    if not q or not sol_usd:
+                        continue
+                    try:
+                        sz_sell = sell_quote(mint, q["tokens_raw"], sol_usd)
+                        by_size[str(int(sz))] = {"sell_impact_pct": sz_sell["impact_pct"], "live_pnl_usd": round(sz_sell["usd_out"] - sz, 4)}
+                    except Exception:  # noqa: BLE001
+                        pass
                 row = {"kind": "exit", "at": time.time(), "mint": mint, "delay_s": round(time.time() - closed_at, 1),
-                       "sol_usd": sol_usd, **(sq or {}), **compare_exit(trade, args.order_usd, (sq or {}).get("usd_out"))}
+                       "sol_usd": sol_usd, **(sq or {}), **compare_exit(trade, args.order_usd, (sq or {}).get("usd_out")),
+                       "by_size": by_size}
                 write(args.out, row)
                 LOGGER.info("exit %s: paper %+.2f live %s", mint[:8], row["paper_pnl_usd"], row.get("live_pnl_usd"))
         except (OSError, ValueError, KeyError) as exc:

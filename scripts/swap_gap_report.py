@@ -36,3 +36,16 @@ if use:
         if g:
             print(f"  impact {lo:g}-{hi:g}%: {len(g)} trades, mean {st.mean(g):+.3f}")
     print("trimlite's paper P&L would shift by about that mean on each of its trades; compare with its paper average of about +$0.17.")
+
+# the same trades re-quoted at larger orders (only trades logged since the multi-size quotes started)
+sized = [x for x in use if x.get("by_size")]
+if sized:
+    print(f"\nlive P&L if the same trades had been sized up (real quotes, {len(sized)} trades with multi-size quotes):")
+    for size in ("10", "15", "20", "30"):
+        vals = [x["live_pnl_usd"] if size == "10" else x["by_size"].get(size, {}).get("live_pnl_usd") for x in sized]
+        vals = [v for v in vals if v is not None]
+        imps = [entries[x["mint"]].get("impact_pct") if size == "10" else entries[x["mint"]].get("by_size", {}).get(size, {}).get("impact_pct") for x in sized]
+        imps = [v for v in imps if v is not None]
+        if vals:
+            print(f"  ${size:>2}: mean live P&L {st.mean(vals):+.3f} a trade ({st.mean(vals) / int(size) * 100:+.2f}% of the order), "
+                  f"mean buy impact {st.mean(imps):.2f}%, n={len(vals)}")
