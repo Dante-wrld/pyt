@@ -1005,3 +1005,7 @@ def test_trimquiet_skips_a_token_that_was_already_crowded_at_the_early_look():
     assert crowd_reason({"buys_5m": 24}, 24.0) is None and crowd_reason({"buys_5m": 10}, 24.0) is None   # boundary passes
     assert crowd_reason(None, 24.0) is None and crowd_reason({}, 24.0) is None                          # no early look: not skipped
     assert crowd_reason({"buys_5m": None}, 24.0) is None
+    # v2: a late look (429 retries, a restart) counts more buys, so it is not used
+    assert "crowded" in crowd_reason({"buys_5m": 126, "_at_offset": 19.9}, 24.0)
+    assert crowd_reason({"buys_5m": 126, "_at_offset": 24.0}, 24.0) is None
+    assert crowd_reason({"buys_5m": 126, "_at_offset": 24.0}, 24.0, max_look_s=30.0) is not None

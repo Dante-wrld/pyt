@@ -883,14 +883,21 @@ def listed_wallet_take(late_look: dict[str, Any] | None, listed: set[str], *, sm
     return small, None
 
 
-def crowd_reason(early: dict[str, Any] | None, max_buys: float) -> str | None:
-    """grad-trimquiet-v1's extra screen: skip a token that already had more than `max_buys` buys in Jupiter's 5-minute window
+def crowd_reason(early: dict[str, Any] | None, max_buys: float, max_look_s: float = 20.0) -> str | None:
+    """grad-trimquiet's extra screen: skip a token that already had more than `max_buys` buys in Jupiter's 5-minute window
     at the early look (about +10 s after graduation). Replayed on trimlite's 357 entries (after the repeat-rugger skip,
     +10% take, -2% stop, real 3% cost): 12 of the 18 big losses sat in the 118 trades above 24 buys; skipping them gave
     +$54.50 against +$41.60, positive in both halves (+$34.89 / +$19.61); cutoffs of 20 and 24 were both positive in both
     halves, 30 and above were not. One feature picked from about 35, so this is a forward test. A token with no early look
-    (the API failed) is not skipped."""
-    buys = (early or {}).get("buys_5m")
+    (the API failed) is not skipped.
+
+    v2: a look taken after `max_look_s` (the API answered 429 and the look was retried, or the book restarted) is not used.
+    Jupiter's count jumps around +20 s (71XvuqJL: 21 buys at +11-20 s, 126 at +24-29 s, 232 at +34 s), so a late look
+    skipped a token the other books bought and sold at +10%. In the replay the 9 late-look trades had no big losses."""
+    early = early or {}
+    buys, look_s = early.get("buys_5m"), early.get("_at_offset")
+    if isinstance(look_s, (int, float)) and look_s > max_look_s:
+        return None
     if isinstance(buys, (int, float)) and buys > max_buys:
         return f"crowded: {buys:g} buys in the 5 minutes at the early look (limit {max_buys:g})"
     return None
@@ -1577,7 +1584,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                                           - big_take_wallets(),
                                           min_hold_pct=_env_float("GRAD_TRIMDUMP_MIN_HOLD_PCT", 10.0),
                                           waited_out=time.time() - at >= delay + 8.0)
-                                      or (crowd_reason(early_snaps.get(m), _env_float("GRAD_TRIMQUIET_MAX_EARLY_BUYS", 24.0))
+                                      or (crowd_reason(early_snaps.get(m), _env_float("GRAD_TRIMQUIET_MAX_EARLY_BUYS", 24.0),
+                                                       _env_float("GRAD_TRIMQUIET_MAX_LOOK_SECONDS", 20.0))
                                           if args.variant == "trimquiet" else None)))
                                   if args.variant in ("trimdump", "trimquiet") else None),
                     require_pool_data=args.variant == "combo",
