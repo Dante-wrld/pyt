@@ -54,6 +54,7 @@ from solana_launch_guard.execution import (
 from solana_launch_guard.intelligence import CoinIntelligence
 from solana_launch_guard.launch_guard_support import hunter_v1_is_at_capacity
 from solana_launch_guard.market import WSOL_MINT, DexScreenerOracle, MarketQuote
+from solana_launch_guard.market_structure import StructureEvidence
 from solana_launch_guard.multichain import EvmRpc, EvmTransfer, HyperCoreWatcher
 from solana_launch_guard.notifications import (
     DecisionNotifier,
@@ -5101,6 +5102,133 @@ def test_quote_many_chunks_more_than_thirty_mints(monkeypatch: pytest.MonkeyPatc
     assert batch_sizes == [30, 5]
     assert set(results) == set(mints)
     assert all(quote is None for quote in results.values())
+
+
+def _rebound_watch_holding(index: int) -> OwnedHolding:
+    return OwnedHolding(
+        chain="solana", token_address=f"MintRebound{index}",
+        symbol=f"T{index}", quantity=1.0,
+    )
+
+
+def _rebound_watch_quote(index: int, *, pair_address: str | None = None) -> MarketQuote:
+    return MarketQuote(
+        mint=f"MintRebound{index}", symbol=f"T{index}", price_sol=0.001,
+        price_usd=1.0, liquidity_usd=50_000, market_cap_usd=100_000,
+        pair_address=pair_address or f"Pair{index}", pair_created_at_ms=1,
+        buys_m5=10, sells_m5=2, volume_m5_usd=1_000, price_change_m5_pct=2,
+    )
+
+
+def _rebound_watch_signal(
+    index: int, *, decision: str = "REBOUND WATCH",
+) -> PortfolioSignal:
+    return PortfolioSignal(
+        chain="solana", token_address=f"MintRebound{index}", symbol=f"T{index}",
+        quantity=1.0, current_price=1.0, price_currency="USD",
+        current_value_usd=10.0, pnl_pct=5.0, decision=decision,
+        reason="advisory rebound watch", raw_decision=decision,
+        price_change_m5_pct=2, buys_m5=10, sells_m5=2, liquidity_usd=50_000,
+        entry_price=1.0, peak_price=1.1,
+    )
+
+
+def test_rebound_watch_structure_scans_run_concurrently(tmp_path: Path) -> None:
+    """Regression test for a real-money live trial staleness bug: this loop
+    used to await MarketStructureScanner.scan() for each REBOUND WATCH
+    holding one at a time in a plain for-loop. Each fresh scan can cost up
+    to two GeckoTerminal fetches at a 5s timeout apiece, so a burst of
+    several holdings qualifying for REBOUND WATCH in the same cycle (across
+    a ~70+ holding portfolio) paid that cost once per holding instead of
+    once overall - exactly the kind of sequential network latency that can
+    push a scan cycle past hunter-v1's 30s portfolio-snapshot freshness
+    bound in live_trial.py. The scans must now overlap in time instead of
+    running back to back.
+    """
+    database = tmp_path / "rebound-concurrency.db"
+    config = settings(database)
+    store = SQLiteStore(str(database))
+    guard = LaunchGuard(config, store)
+
+    class ConcurrencyTrackingScanner:
+        def __init__(self) -> None:
+            self.active = 0
+            self.max_active = 0
+
+        async def scan(self, *, pool: str, mint: str, age_seconds: float) -> None:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+            await asyncio.sleep(0.05)
+            self.active -= 1
+            return None
+
+    scanner = ConcurrencyTrackingScanner()
+    guard.structure_scanner = scanner  # type: ignore[assignment]
+
+    count = 5
+    results = [
+        (_rebound_watch_holding(i), _rebound_watch_quote(i)) for i in range(count)
+    ]
+    signals = [_rebound_watch_signal(i) for i in range(count)]
+
+    asyncio.run(guard._upgrade_rebound_watch_to_structure_watch(results, signals))
+
+    assert scanner.max_active == count
+    store.close()
+
+
+def test_rebound_watch_upgrades_only_on_matching_structure_evidence(
+    tmp_path: Path,
+) -> None:
+    """Confirms the concurrency change above preserves the original,
+    per-holding outcome: only a REBOUND WATCH solana holding with a priced
+    quote is scanned at all, and it only becomes STRUCTURE WATCH when the
+    scan returns evidence whose entry price is within 15% of the current
+    quote - a HOLD holding or a scan with no (or mismatched) evidence must
+    be untouched.
+    """
+    database = tmp_path / "rebound-upgrade.db"
+    config = settings(database)
+    store = SQLiteStore(str(database))
+    guard = LaunchGuard(config, store)
+
+    matching_evidence = StructureEvidence(
+        pair="pairA", box_low=0.9, box_high=1.2, sweep_low=0.85,
+        break_level=0.95, entry=1.0, invalidation=0.85, target=1.2,
+    )
+
+    class FakeScanner:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        async def scan(self, *, pool: str, mint: str, age_seconds: float):
+            self.calls.append(mint)
+            return matching_evidence if mint == "MintRebound0" else None
+
+    scanner = FakeScanner()
+    guard.structure_scanner = scanner  # type: ignore[assignment]
+
+    results = [
+        (_rebound_watch_holding(0), _rebound_watch_quote(0)),
+        (_rebound_watch_holding(1), _rebound_watch_quote(1)),
+        (_rebound_watch_holding(2), _rebound_watch_quote(2)),
+    ]
+    signals = [
+        _rebound_watch_signal(0),
+        _rebound_watch_signal(1),
+        _rebound_watch_signal(2, decision="HOLD"),
+    ]
+
+    updated = asyncio.run(
+        guard._upgrade_rebound_watch_to_structure_watch(results, signals)
+    )
+
+    assert updated[0].decision == "STRUCTURE WATCH"
+    assert updated[1].decision == "REBOUND WATCH"
+    assert updated[2].decision == "HOLD"
+    # Only the two REBOUND WATCH holdings are scanned; the HOLD one is skipped.
+    assert sorted(scanner.calls) == ["MintRebound0", "MintRebound1"]
+    store.close()
 
 
 def test_robinhood_profiles_and_stock_contracts_are_discovered(

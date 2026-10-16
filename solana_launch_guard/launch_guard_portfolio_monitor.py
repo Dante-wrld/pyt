@@ -11,6 +11,7 @@ from .launch_guard_state import LaunchGuardState
 from .market import MarketQuote
 from .portfolio import (
     OwnedHolding,
+    PortfolioSignal,
     build_portfolio_snapshot,
     write_portfolio_snapshot,
 )
@@ -222,6 +223,66 @@ class PortfolioMonitorMixin(LaunchGuardState):
             quote.price_sol * sol_usd,
         )
 
+    async def _upgrade_rebound_watch_to_structure_watch(
+        self,
+        results: list[tuple[OwnedHolding, MarketQuote | None]],
+        signals: list[PortfolioSignal],
+    ) -> list[PortfolioSignal]:
+        """Confirm an advisory REBOUND WATCH with real candle evidence.
+
+        The scan itself stays one-call-at-a-time inside
+        MarketStructureScanner (an 8-requests-per-60s budget shared across
+        every pool/mint, checked-and-incremented with no await in between,
+        so it holds even when several scans run concurrently) - what used
+        to serialize them was this loop awaiting each holding's scan() one
+        after another. A burst of several holdings newly qualifying for
+        REBOUND WATCH in the same cycle (plausible after any broad price
+        swing across ~70+ held positions) then paid each one's up-to-2
+        fresh GeckoTerminal fetches (5s timeout apiece) back to back,
+        directly before this cycle's snapshot is written - exactly the kind
+        of sequential network latency that can push a cycle past
+        hunter-v1's 30s snapshot-freshness bound in live_trial.py. Running
+        them concurrently bounds the added wall-clock time to the slowest
+        single scan instead of their sum, without raising the request
+        budget itself.
+        """
+        rebound_watch_indices = [
+            index for index, (holding, quote) in enumerate(results)
+            if (
+                signals[index].decision == "REBOUND WATCH"
+                and holding.chain == "solana"
+                and quote is not None
+                and quote.pair_created_at_ms is not None
+            )
+        ]
+
+        async def scan_one(index: int):
+            holding, quote = results[index]
+            evidence = await self.structure_scanner.scan(
+                pool=quote.pair_address,
+                mint=holding.token_address,
+                age_seconds=max(
+                    0, (time.time() * 1000 - quote.pair_created_at_ms) / 1000
+                ),
+            )
+            return index, quote, evidence
+
+        for index, quote, evidence in await asyncio.gather(
+            *(scan_one(index) for index in rebound_watch_indices)
+        ):
+            if (
+                evidence is not None
+                and quote.price_usd is not None
+                and quote.price_usd > 0
+                and abs(evidence.entry / quote.price_usd - 1) <= 0.15
+            ):
+                signals[index] = replace(
+                    signals[index],
+                    decision="STRUCTURE WATCH",
+                    reason=evidence.description(),
+                )
+        return signals
+
     async def run_portfolio_monitor(self) -> None:
         wallet = self.settings.solana_wallet_address
         rpc = SolanaRpc(self.settings.solana_rpc_http_url)
@@ -338,32 +399,9 @@ class PortfolioMonitorMixin(LaunchGuardState):
                             pool=quote.pair_address, mint=holding.token_address,
                         )
                 # Sell and profit-protection decisions retain their precedence.
-                for index, (holding, quote) in enumerate(results):
-                    if (
-                        signals[index].decision != "REBOUND WATCH"
-                        or holding.chain != "solana"
-                        or quote is None
-                        or quote.pair_created_at_ms is None
-                    ):
-                        continue
-                    evidence = await self.structure_scanner.scan(
-                        pool=quote.pair_address,
-                        mint=holding.token_address,
-                        age_seconds=max(
-                            0, (time.time() * 1000 - quote.pair_created_at_ms) / 1000
-                        ),
-                    )
-                    if (
-                        evidence is not None
-                        and quote.price_usd is not None
-                        and quote.price_usd > 0
-                        and abs(evidence.entry / quote.price_usd - 1) <= 0.15
-                    ):
-                        signals[index] = replace(
-                            signals[index],
-                            decision="STRUCTURE WATCH",
-                            reason=evidence.description(),
-                        )
+                signals = await self._upgrade_rebound_watch_to_structure_watch(
+                    results, signals
+                )
                 for signal in signals:
                     state = self.portfolio_advisor.state_for(
                         signal.chain, signal.token_address
