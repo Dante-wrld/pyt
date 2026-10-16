@@ -930,3 +930,51 @@ def test_trimbigwallet_takes_15_percent_on_a_big_take_wallets_tokens_and_the_rug
     assert big_take_wallets() == {"A", "B"}
     monkeypatch.setenv("GRAD_BIG_TAKE_WALLETS", "")
     assert big_take_wallets() == set()
+
+
+def test_a_one_reading_price_glitch_is_held_back_one_cycle_unless_the_pool_confirms_it():
+    from solana_launch_guard.grad_take_shadow import drop_price_glitches
+
+    opened = "2026-10-15T18:46:42+00:00"
+    held = {"A": {"entry_price": 1.0, "opened_at": opened}, "B": {"entry_price": 1.0, "opened_at": opened},
+            "C": {"entry_price": 1.0, "opened_at": opened}}
+    prices = {"A": 0.62, "B": 0.62, "C": 0.99}                       # A and B read -38%, C is fine
+    pool = {"A": 4.0, "B": -60.0, "C": 1.0}                           # the pool is flat for A, collapsed for B
+    skips: dict[str, int] = {}
+    out, skipped = drop_price_glitches(prices, held, now=0.0, pool_move_of=lambda m, o: pool[m], skips=skips)
+    assert out == {"B": 0.62, "C": 0.99} and skipped == ["A"] and skips == {"A": 1}   # the pool-confirmed rug (B) exits at once
+    out, skipped = drop_price_glitches(prices, held, now=0.0, pool_move_of=lambda m, o: pool[m], skips=skips)
+    assert out["A"] == 0.62 and skipped == [] and skips == {}          # still down one reading later: it is real
+    # a glitch: the next reading is back above the line, which clears the count
+    skips = {"A": 1}
+    out, skipped = drop_price_glitches({"A": 0.99}, {"A": held["A"]}, now=0.0, pool_move_of=lambda m, o: 0.0, skips=skips)
+    assert out == {"A": 0.99} and skips == {}
+    # no fresh pool data: it still waits one reading, then trusts it
+    skips = {}
+    out, skipped = drop_price_glitches({"A": 0.62}, {"A": held["A"]}, now=0.0, pool_move_of=lambda m, o: None, skips=skips)
+    assert out == {} and skipped == ["A"]
+    out, _ = drop_price_glitches({"A": 0.62}, {"A": held["A"]}, now=0.0, pool_move_of=lambda m, o: None, skips=skips)
+    assert out == {"A": 0.62}
+    # a pool drop of 10% (past the 7.5% agreement line) lets the exit through at once
+    out, _ = drop_price_glitches({"A": 0.62}, {"A": held["A"]}, now=0.0, pool_move_of=lambda m, o: -10.0, skips={})
+    assert out == {"A": 0.62}
+    # the -1% stop is untouched: a reading only 3% under the entry is never held back
+    out, _ = drop_price_glitches({"A": 0.97}, {"A": held["A"]}, now=0.0, pool_move_of=lambda m, o: 4.0, skips={})
+    assert out == {"A": 0.97}
+
+
+def test_pool_move_since_ignores_a_stale_last_update_when_asked(tmp_path):
+    import sqlite3
+
+    from solana_launch_guard.grad_take_shadow import pool_move_since
+
+    db = tmp_path / "t.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
+    con.execute("INSERT INTO pool_ticks VALUES (100, 'M', 1, 1, 1, 1.0)")
+    con.execute("INSERT INTO pool_ticks VALUES (130, 'M', 2, 1, 1, 0.9)")
+    con.commit()
+    con.close()
+    assert abs(pool_move_since("M", 100.0, 135.0, db=db) + 10.0) < 1e-9
+    assert abs(pool_move_since("M", 100.0, 135.0, db=db, max_age=15.0) + 10.0) < 1e-9
+    assert pool_move_since("M", 100.0, 200.0, db=db, max_age=15.0) is None       # the newest update is 70 s old

@@ -751,9 +751,10 @@ def entry_runup_fields(mint: str, graduated_at: float, now: float, *, db: str | 
 
 
 def pool_move_since(mint: str, ref_at: float, now: float, *, db: str | Path | None = None,
-                    within: float = 5.0) -> float | None:
+                    within: float = 5.0, max_age: float | None = None) -> float | None:
     """Percent move of the pool's own price from its update nearest `ref_at` (within `within` s) to its newest
-    update at or before `now`. None when the pool recorder has no update near `ref_at` or none since."""
+    update at or before `now`. None when the pool recorder has no update near `ref_at` or none since, or (with
+    `max_age`) when the newest update is older than that many seconds."""
     try:
         con = sqlite3.connect(f"file:{db or POOL_TICKS_DB}?mode=ro", uri=True, timeout=5)
         try:
@@ -767,7 +768,45 @@ def pool_move_since(mint: str, ref_at: float, now: float, *, db: str | Path | No
         return None
     if not ref or not last or not ref[0] or ref[0] <= 0 or not last[1] or float(last[0]) < ref_at:
         return None
+    if max_age is not None and now - float(last[0]) > max_age:
+        return None
     return (float(last[1]) / float(ref[0]) - 1) * 100
+
+
+def drop_price_glitches(prices: dict[str, float], positions: dict[str, dict[str, Any]], *, now: float,
+                        pool_move_of: Callable[[str, float], float | None], skips: dict[str, int],
+                        drop_pct: float = 15.0, agree_pct: float = 7.5, max_skips: int = 1) -> tuple[dict[str, float], list[str]]:
+    """Prices with the one-reading glitches left out. Jupiter's price feed sometimes gives a single reading far under
+    the market (2026-10-15: KLV3dFbi read -37% for one 5 s poll while the pool's SOL never moved, then +2% again; the
+    books sold it and booked -$3.79; 3HU9JAyG the same, -21%). A reading that puts an open position `drop_pct`% or
+    more under its entry is held back for `max_skips` cycle (the next reading is 3-5 s later) unless the pool's own
+    price (`pool_move_of(mint, opened_at)`, % since the buy, from a fresh reserve update) already shows a drop of
+    `agree_pct`% or more. A glitch has reverted by the next reading; a rug has not (replayed on every past loss of
+    -15% or worse: it holds back exactly KLV3dFbi and 3HU9JAyG in trimlite and late, 4 of 141 in the control, and no
+    real rug, whose price stays down). A held-back position is neither marked nor sold that cycle. Returns
+    (prices, the mints held back this cycle)."""
+    out = dict(prices)
+    skipped: list[str] = []
+    for mint, held in positions.items():
+        price, entry = out.get(mint), float(held.get("entry_price") or 0)
+        if not price or entry <= 0 or (price / entry - 1) * 100 > -drop_pct:
+            skips.pop(mint, None)
+            continue
+        try:
+            opened = datetime.fromisoformat(str(held["opened_at"])).timestamp()
+        except (KeyError, ValueError):
+            continue
+        pool_move = pool_move_of(mint, opened)
+        confirmed = pool_move is not None and pool_move <= -agree_pct      # the pool already shows the drop
+        if not confirmed and skips.get(mint, 0) < max_skips:
+            skips[mint] = skips.get(mint, 0) + 1
+            out.pop(mint)
+            skipped.append(mint)
+        else:
+            skips.pop(mint, None)
+    for mint in [m for m in skips if m not in positions]:
+        skips.pop(mint)
+    return out, skipped
 
 
 def creator_stack_reason(late_look: dict[str, Any] | None, min_stack_pct: float) -> str | None:
@@ -1320,6 +1359,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     max_open = (int(_env_float("GRAD_SHADOW_MAX_OPEN_POSITIONS", SHADOW_MAX_OPEN)) if args.variant in UNLIMITED_VARIANTS
                 else int(_env_float("GRAD_TAKE_MAX_OPEN_POSITIONS", 4)))
     cost_pct = _env_float("GRAD_TAKE_COST_PCT", 1.2)
+    glitch_guard = _env_float("GRAD_GLITCH_GUARD", 1.0) > 0      # off with GRAD_GLITCH_GUARD=0
+    glitch_skips: dict[str, int] = {}
     delay = _env_float("GRAD_TAKE_ENTRY_DELAY_SECONDS", 30.0)
     window = _env_float("GRAD_TAKE_ENTRY_WINDOW_SECONDS", 90.0)
     normal_delay = delay
@@ -1398,6 +1439,16 @@ def main(argv: Sequence[str] | None = None) -> None:
                 if wanted:
                     last_jupiter_call = now
             exit_prices = {**prices, **exit_prices} if pool_exit else prices
+            if glitch_guard and held:
+                exit_prices, ignored = drop_price_glitches(
+                    exit_prices, (book.load() or {}).get("agents", {}).get(agent_id, {}).get("positions", {}), now=now,
+                    pool_move_of=lambda m, opened: pool_move_since(m, opened, now, max_age=15.0),
+                    skips=glitch_skips, drop_pct=_env_float("GRAD_GLITCH_DROP_PCT", 15.0),
+                    agree_pct=_env_float("GRAD_GLITCH_POOL_AGREE_PCT", 7.5),
+                    max_skips=int(_env_float("GRAD_GLITCH_MAX_SKIPS", 1)))
+                for m in ignored:
+                    LOGGER.info("%s ignored a price reading for %s that the pool does not confirm (skip %d)", tag, m[:8],
+                                glitch_skips.get(m, 0))
             for review in close_due_positions(book, exit_prices, policy, order_usd=order_usd,
                                               cost_pct=cost_pct, now=now, agent_id=agent_id,
                                               two_peak=two_peak,

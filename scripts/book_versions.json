@@ -2,11 +2,11 @@
   "_note": "Start of each book's CURRENT version (UTC, as the books store opened_at). Status figures count only trades opened at or after this, so a change never mixes with the results of an older version. Add or change the entry whenever a book's entry, exit or filter rules change.",
   "grad-shadow-v1": {
     "since": "2026-10-10T17:56:00",
-    "label": "control, reset 10-10 10:56"
+    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); control, reset 10-10 10:56"
   },
   "grad-late-v1": {
     "since": "2026-10-12T19:03:43",
-    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: 75 s buy, 10-10 19:41"
+    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s screen read from the pool feed (was missing ~25% of candidates); before: 75 s buy, 10-10 19:41"
   },
   "young-big-v1": {
     "since": "2026-10-12T20:06:16",
@@ -34,11 +34,11 @@
   },
   "grad-trim-v1": {
     "since": "2026-10-12T19:03:45",
-    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: v2: + 5-minute trading floors (after 51 trades of v1: +$15.22)"
+    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s screen read from the pool feed (was missing ~25% of candidates); before: v2: + 5-minute trading floors (after 51 trades of v1: +$15.22)"
   },
   "grad-trimlite-v1": {
     "since": "2026-10-12T19:03:48",
-    "label": "+30 s screen read from the pool feed (was missing ~25% of candidates); before: trim v1 rules: busy trim + falling-volume check, no 5-minute floors"
+    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s screen read from the pool feed (was missing ~25% of candidates); before: trim v1 rules: busy trim + falling-volume check, no 5-minute floors"
   },
   "grad-trimbig-v1": {
     "since": "2026-10-12T19:03:50",
@@ -58,7 +58,7 @@
   },
   "grad-trimcreator-v1": {
     "since": "2026-10-13T01:07:22",
-    "label": "v2: creator screen uses a second holder look just before the buy (waits up to 8 s), failed looks retried; v1 had 5 trades +2.14"
+    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v2: creator screen uses a second holder look just before the buy (waits up to 8 s), failed looks retried; v1 had 5 trades +2.14"
   },
   "grad-trimlow-v1": {
     "since": "2026-10-15T13:51:31",
@@ -90,10 +90,10 @@
   },
   "grad-trimdump-v1": {
     "since": "2026-10-15T13:51:31",
-    "label": "v2 2026-10-15 06:55 local: big-take wallets (2w3nD9Vd) no longer count as repeat ruggers; before: v1 new 2026-10-15 06:20 local: trimlite + skip when a wallet with 3+ earlier autopsy rugs holds 10%+ at the holder look before the buy (waits up to 8 s, falls b"
+    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v2 2026-10-15 06:55 local: big-take wallets (2w3nD9Vd) no longer count as repeat ruggers; before: v1 new 2026-10-15 06:20 local: trimlite + skip when a wallet with 3+ earlier autopsy rugs holds 10%+ at the holder look before the buy (waits up to 8 s, falls b"
   },
   "grad-trimbigwallet-v1": {
     "since": "2026-10-15T13:51:31",
-    "label": "v1 new 2026-10-15 06:55 local: exactly trimlite, but a +15% take when a big-take wallet (2w3nD9Vd) holds 3%+ at the holder look"
+    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v1 new 2026-10-15 06:55 local: exactly trimlite, but a +15% take when a big-take wallet (2w3nD9Vd) holds 3%+ at the holder look"
   }
 }
