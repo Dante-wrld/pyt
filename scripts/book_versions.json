@@ -1,28 +1,28 @@
 {
   "_note": "Start of each book's CURRENT version (UTC, as the books store opened_at). Status figures count only trades opened at or after this, so a change never mixes with the results of an older version. Add or change the entry whenever a book's entry, exit or filter rules change.",
   "grad-shadow-v1": {
-    "since": "2026-10-10T17:56:00",
-    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); control, reset 10-10 10:56"
+    "since": "2026-10-16T06:20:11",
+    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); contro"
   },
   "grad-late-v1": {
-    "since": "2026-10-12T19:03:43",
-    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s screen read from the pool feed (was missing ~25% of candidates); before: 75 s buy, 10-10 19:41"
+    "since": "2026-10-16T06:20:09",
+    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s "
   },
   "young-big-v1": {
-    "since": "2026-10-12T20:06:16",
-    "label": "calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
+    "since": "2026-10-16T06:20:12",
+    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
   },
   "young-trail-v1": {
-    "since": "2026-10-12T20:06:16",
-    "label": "calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
+    "since": "2026-10-16T06:20:13",
+    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
   },
   "young-dip-v1": {
-    "since": "2026-10-12T20:06:16",
-    "label": "calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
+    "since": "2026-10-16T06:20:14",
+    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
   },
   "young-combo-v1": {
-    "since": "2026-10-15T09:07:32",
-    "label": "v3 2026-10-15 02:07 local: the re-buy now skips a token up more than 3% in the last minute (the same rule as the normal entry); before: calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52; v2 had 17 trades -3.25, re-buys 6 trades -11.82 vs 15 normal entries +9.54"
+    "since": "2026-10-16T06:20:15",
+    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: v3 2026-10-15 02:07 local: the re-buy now skips a token up more than 3% in the last minute (the same rule as the normal entry); before: calm polled tokens read as flat, not unreadable (gap fill); befo"
   },
   "momentum-take-v1": {
     "since": "2026-10-12T20:06:16",
@@ -33,12 +33,12 @@
     "label": "v4 2026-10-15 02:50 local: dip buy removed (breakouts only); before: v3: calm rule + typical hourly move capped at 3% (v2 calm-rule results: 7 trades +4.86)"
   },
   "grad-trim-v1": {
-    "since": "2026-10-12T19:03:45",
-    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s screen read from the pool feed (was missing ~25% of candidates); before: v2: + 5-minute trading floors (after 51 trades of v1: +$15.22)"
+    "since": "2026-10-16T06:15:10",
+    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s "
   },
   "grad-trimlite-v1": {
-    "since": "2026-10-12T19:03:48",
-    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s screen read from the pool feed (was missing ~25% of candidates); before: trim v1 rules: busy trim + falling-volume check, no 5-minute floors"
+    "since": "2026-10-16T06:15:09",
+    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s "
   },
   "grad-trimbig-v1": {
     "since": "2026-10-12T19:03:50",
@@ -57,8 +57,8 @@
     "label": "RETIRED 2026-10-12 20:52 local (behind late: 93 same tokens +0.03 vs +10.26, 5 rugs vs 2); +30 s screen read from the pool feed (was missing ~25% of candidates); before: v1: grad-late entries, exits on the pool'"
   },
   "grad-trimcreator-v1": {
-    "since": "2026-10-13T01:07:22",
-    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v2: creator screen uses a second holder look just before the buy (waits up to 8 s), failed looks retried; v1 had 5 trades +2.14"
+    "since": "2026-10-16T06:15:11",
+    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v2: cr"
   },
   "grad-trimlow-v1": {
     "since": "2026-10-15T13:51:31",
@@ -89,11 +89,11 @@
     "label": "RETIRED earlier (no process running; listed so reports skip it)"
   },
   "grad-trimdump-v1": {
-    "since": "2026-10-15T13:51:31",
-    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v2 2026-10-15 06:55 local: big-take wallets (2w3nD9Vd) no longer count as repeat ruggers; before: v1 new 2026-10-15 06:20 local: trimlite + skip when a wallet with 3+ earlier autopsy rugs holds 10%+ at the holder look before the buy (waits up to 8 s, falls b"
+    "since": "2026-10-16T06:15:12",
+    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v2 202"
   },
   "grad-trimbigwallet-v1": {
-    "since": "2026-10-15T13:51:31",
-    "label": "price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v1 new 2026-10-15 06:55 local: exactly trimlite, but a +15% take when a big-take wallet (2w3nD9Vd) holds 3%+ at the holder look"
+    "since": "2026-10-16T06:15:13",
+    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v1 new"
   }
 }

@@ -185,7 +185,7 @@ async def wide_fresh_cycle(
     max_open_positions: int = 4,
     order_usd: float = 5.0,
     max_daily_loss_usd: float = 3.0,
-    round_trip_cost_pct: float = 1.2,
+    round_trip_cost_pct: float | None = None,     # None: YOUNG_ROUND_TRIP_COST_PCT (default 1.2)
     fetch_quotes: QuoteFetcher = dexscreener_quotes,
     now: float | None = None,
     agent_id: str = WIDE_FRESH_AGENT_ID,
@@ -269,7 +269,8 @@ async def wide_fresh_cycle(
             continue
         review["fill"] = book.close_shadow_position(
             agent_id, mint, fraction=fraction, stage=stage,
-            slippage_pct=round_trip_cost_pct)
+            slippage_pct=(round_trip_cost_pct if round_trip_cost_pct is not None
+                          else _env_float("YOUNG_ROUND_TRIP_COST_PCT", 1.2)))
         if fraction >= 1.0:
             _record_gate(book, agent_id, mint, marked, quote,
                          rug_block_hours=rug_block_hours,
