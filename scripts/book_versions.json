@@ -89,8 +89,8 @@
     "label": "RETIRED earlier (no process running; listed so reports skip it)"
   },
   "grad-trimdump-v1": {
-    "since": "2026-10-16T06:33:33",
-    "label": "v3 2026-10-15 23:33 local: the big-take wallets (now also 5BrqtHWE, HfzLyTvZ) are left out of the repeat-rugger list; real 3% cost; before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:"
+    "since": "2026-10-16T07:11:30",
+    "label": "v4 2026-10-16 local: +10% take and -2% stop (GRAD_TRIMDUMP_TAKE_PCT / STOP_PCT) on top of the repeat-rugger skip, real 3% cost; real-cost replay of trimlite's entries: +$49.46 vs +$30.62 at +10%/-1%; before: v3 2026-10-15 23:33 local: the big-take wallets (now also 5BrqtHWE, HfzLyTvZ) are left out of the re"
   },
   "grad-trimbigwallet-v1": {
     "since": "2026-10-16T06:33:33",

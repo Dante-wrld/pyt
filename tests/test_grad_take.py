@@ -978,3 +978,19 @@ def test_pool_move_since_ignores_a_stale_last_update_when_asked(tmp_path):
     assert abs(pool_move_since("M", 100.0, 135.0, db=db) + 10.0) < 1e-9
     assert abs(pool_move_since("M", 100.0, 135.0, db=db, max_age=15.0) + 10.0) < 1e-9
     assert pool_move_since("M", 100.0, 200.0, db=db, max_age=15.0) is None       # the newest update is 70 s old
+
+
+def test_a_variant_can_override_the_take_and_the_stop_from_its_own_env_settings(monkeypatch):
+    from solana_launch_guard.grad_take_shadow import grad_take_policy, variant_exit_policy
+
+    for name in ("GRAD_TRIMDUMP_TAKE_PCT", "GRAD_TRIMDUMP_STOP_PCT"):
+        monkeypatch.delenv(name, raising=False)
+    base = grad_take_policy()
+    assert variant_exit_policy("trimdump", base) == base                      # unset: the shared settings
+    monkeypatch.setenv("GRAD_TRIMDUMP_TAKE_PCT", "10")
+    monkeypatch.setenv("GRAD_TRIMDUMP_STOP_PCT", "2")
+    out = variant_exit_policy("trimdump", base)
+    assert out.early_take_pct == 10.0 and out.stop_loss_pct == 2.0
+    assert variant_exit_policy("trimlite", base) == base                      # other books are untouched
+    monkeypatch.setenv("GRAD_TRIMDUMP_STOP_PCT", "150")                       # nonsense is ignored
+    assert variant_exit_policy("trimdump", base).stop_loss_pct == base.stop_loss_pct

@@ -264,6 +264,19 @@ SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitt
 SHADOW_MAX_OPEN = 60
 
 
+def variant_exit_policy(variant: str, policy: ShadowRecoveryPolicy) -> ShadowRecoveryPolicy:
+    """Per-book take and stop overrides: GRAD_<VARIANT>_TAKE_PCT / GRAD_<VARIANT>_STOP_PCT, used by grad-trimdump-v1 (+10% take,
+    -2% stop in .env since 2026-10-16). At the real 3% round trip, trimlite's entries with the repeat-rugger skip replayed
+    +$49.46 at +10% / -2% against +$31.32 at +10% / -1% and -$8.93 at the old +5% / -1% (all Mon-Wed positive; Thursday
+    negative at every setting). Unset, a variant keeps the shared GRAD_TAKE_TAKE_PCT / GRAD_TAKE_STOP_PCT."""
+    take = _env_float(f"GRAD_{variant.upper()}_TAKE_PCT", 0.0)
+    stop = _env_float(f"GRAD_{variant.upper()}_STOP_PCT", 0.0)
+    if take <= 0 and stop <= 0:
+        return policy
+    return dataclasses.replace(policy, early_take_pct=take if take > 0 else policy.early_take_pct,
+                               stop_loss_pct=stop if 0 < stop < 100 else policy.stop_loss_pct)
+
+
 def grad_take_policy(base: ShadowRecoveryPolicy | None = None) -> ShadowRecoveryPolicy:
     """The shared policy with only the take, the stop and the hold limit able to exit."""
     base = base or ShadowRecoveryPolicy.from_env()
@@ -1324,7 +1337,7 @@ def main(argv: Sequence[str] | None = None) -> None:
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL", "trimcreator": "GRAD-TRIMCREATOR",
            "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP", "trimbigwallet": "GRAD-TRIMBIGWALLET"}.get(args.variant, "GRAD-TAKE")
-    policy = grad_runner_policy() if args.variant == "runner" else grad_take_policy()
+    policy = variant_exit_policy(args.variant, grad_runner_policy() if args.variant == "runner" else grad_take_policy())
     pool_exit = args.variant == "latepool"
     pool_reference = _env_float("GRAD_LATE_POOL_REFERENCE", 1.0) > 0    # +30 s screen from the pool feed first
     ref_path = "launch_guard_grad_latepool_refs.json"
