@@ -75,11 +75,13 @@ Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1,
 
 * PumpSwap fees since Project Ascend depend on market cap (pump.fun/docs/fees): graduates trade at about 2,500-4,500 SOL
   market cap, where the total pool fee is 1.05-1.10% PER SIDE (creator 0.80-0.85%, LP 0.20%, protocol 0.05%).
-* Jupiter's /order route (what `execution.py` uses, api.jup.ag/swap/v2) adds a platform fee of 50 bps per side for tokens
-  under 24 hours old (10 bps otherwise; the 0.1% seen on the owner's older trades). /build charges no Jupiter fee.
+* Jupiter's /order route (what `execution.py` uses, api.jup.ag/swap/v2) charges a platform fee: the docs say 50 bps per side for tokens
+  under 24 hours old, but a live check on 6 recent graduates (2026-10-16) showed `feeBps` = 10 on every one, which matches the 0.1%
+  seen on the owner's older trades. /build charges no Jupiter fee: the same $10 quoted on both gave /build +0.10% more tokens where
+  the quotes were stable. So /build saves only about 0.2% per round trip (~$0.02 a $10 trade), not 1%.
 * True price impact of $10-$30 in a ~240 SOL pool is tiny (0.04-0.1%): quotes from 0.001 to 0.3 SOL differ by ~0.1%. Size is
   not the problem; fees and the 3-5 s price drift are. (Earlier "scaling makes it worse" estimates in chat were wrong.)
-* Round trip: about 3% via /build (2.1% pool fees + ~0.9% entry drift) and about 4% via /order, against the paper books' 1.2%.
+* Round trip: about 3% via /build (2.1% pool fees + ~0.9% entry drift) and about 3.2% via /order (+0.2% Jupiter fee), against the paper books' 1.2%.
   The quote watcher agrees (median live-minus-paper -$0.17 a $10 trade before the Jupiter fee).
 * Replay of trimlite's 409 trades on its own price paths: +$45 with the paper's 1.2%, but -$28 (/build) and -$69 (/order) at
   real costs, and every take from +5% to +20% is negative. trimlite is NOT profitable live as built; do not go live on it.
