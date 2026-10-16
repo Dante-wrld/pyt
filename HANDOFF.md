@@ -38,13 +38,13 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
   the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **28 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **29 processes** (also sends the phone notification: running it pushes).
 
-## What is running (28 processes)
+## What is running (29 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,
-`eval_tracker`, `swap_quote_watch` (asks Jupiter for a real $10 swap quote whenever trimlite opens or closes, into `launch_guard_swap_quotes.jsonl`: the live-vs-paper cost and timing check before going live; quotes only, never swaps), `base_pools` (new Base pools every ~30 s for their first hour into `launch_guard_base_pools.db`, GeckoTerminal free API; research only, the start of a possible Base book), `rug_autopsy` and `holder_watch` (research logging only: `launch_guard_rug_autopsy.jsonl`, `launch_guard_holder_watch.jsonl`).
+`eval_tracker`, `curve_trades` (pump.fun bonding-curve trades before graduation: wallet, side, SOL, curve level, from the free public Solana websocket, NOT the Helius key; a token's trades are stored once its curve passes 30 SOL, dust under 0.05 SOL is counted not stored; `launch_guard_curve_trades.db`, tables `curve_trades` and `curve_tokens`; research only, started 2026-10-16 for the follow-the-early-wallets test), `swap_quote_watch` (asks Jupiter for a real $10 swap quote whenever trimlite opens or closes, into `launch_guard_swap_quotes.jsonl`: the live-vs-paper cost and timing check before going live; quotes only, never swaps), `base_pools` (new Base pools every ~30 s for their first hour into `launch_guard_base_pools.db`, GeckoTerminal free API; research only, the start of a possible Base book), `rug_autopsy` and `holder_watch` (research logging only: `launch_guard_rug_autopsy.jsonl`, `launch_guard_holder_watch.jsonl`).
 Paper books (ledger `launch_guard_<name>_capital.json`):
 
 | Book | What it is | Status (2026-10-15 06:00 local) |
