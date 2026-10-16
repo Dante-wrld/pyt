@@ -89,11 +89,11 @@
     "label": "RETIRED earlier (no process running; listed so reports skip it)"
   },
   "grad-trimdump-v1": {
-    "since": "2026-10-16T06:15:12",
-    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v2 202"
+    "since": "2026-10-16T06:33:33",
+    "label": "v3 2026-10-15 23:33 local: the big-take wallets (now also 5BrqtHWE, HfzLyTvZ) are left out of the repeat-rugger list; real 3% cost; before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:"
   },
   "grad-trimbigwallet-v1": {
-    "since": "2026-10-16T06:15:13",
-    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v1 new"
+    "since": "2026-10-16T06:33:33",
+    "label": "v3 2026-10-15 23:33 local: +15% take for 2w3nD9Vd, 5BrqtHWE and HfzLyTvZ (GRAD_BIG_TAKE_WALLETS), real 3% cost; owner: fixed ~3-day run before deciding retirement; before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:"
   }
 }
