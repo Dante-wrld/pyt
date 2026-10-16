@@ -85,6 +85,10 @@ Retired (stopped, ledgers kept): grad-filter-v1, grad-combo-v1, grad-trimbig-v1,
   real costs, and every take from +5% to +20% is negative. trimlite is NOT profitable live as built; do not go live on it.
 * 2026-10-15 23:15-23:20 local: the grad, young and copy-lowliq books now charge 3.0% round trip (GRAD_TAKE_COST_PCT,
   YOUNG_ROUND_TRIP_COST_PCT, COPY_LOWLIQ_COST_PCT in .env); every affected book started a new version then. Old swing keeps 0.5% per fill.
+* `scripts/replay_real_costs.py` (2026-10-16): trimlite's and late's real entries at 3% with screens and takes combined. Best:
+  trimlite + repeat-rugger skip + 10% take, +$30.62 on 356 trades (+$0.09 a trade), but +$40.55 in the first half and -$9.93 in the
+  second; no combination is positive in both halves. The repeat-rugger skip helps every take; the creator screen hurts trimlite;
+  +10% beats +5% once costs are real; big-take-wallet tokens were strong in the first half only.
 * `launch_guard_pool_ticks.db` price_sol (vault SOL / vault tokens) sits 7-17% under the tradable price on live pools; only
   ratios of it (health screen, glitch guard) are safe to use.
 
