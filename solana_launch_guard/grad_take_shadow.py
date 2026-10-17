@@ -239,6 +239,16 @@ class GradTrimQuietCapitalBook(CapitalBook):
     )
 
 
+GRAD_TRIMBOTH_AGENT_ID = "grad-trimboth-v1"
+DEFAULT_GRAD_TRIMBOTH_BOOK = "launch_guard_grad_trimboth_capital.json"
+
+
+class GradTrimBothCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIMBOTH_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 GRAD_RUNNER_AGENT_ID = "grad-runner-v1"
 DEFAULT_GRAD_RUNNER_BOOK = "launch_guard_grad_runner_capital.json"
 
@@ -269,8 +279,9 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "trimbigwallet": (GRAD_TRIMBIGWALLET_AGENT_ID, GradTrimBigWalletCapitalBook, "GRAD_TRIMBIGWALLET_BOOK_PATH",
                       DEFAULT_GRAD_TRIMBIGWALLET_BOOK),
     "trimquiet": (GRAD_TRIMQUIET_AGENT_ID, GradTrimQuietCapitalBook, "GRAD_TRIMQUIET_BOOK_PATH", DEFAULT_GRAD_TRIMQUIET_BOOK),
+    "trimboth": (GRAD_TRIMBOTH_AGENT_ID, GradTrimBothCapitalBook, "GRAD_TRIMBOTH_BOOK_PATH", DEFAULT_GRAD_TRIMBOTH_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -884,7 +895,7 @@ def listed_wallet_take(late_look: dict[str, Any] | None, listed: set[str], *, sm
 
 
 def crowd_reason(early: dict[str, Any] | None, max_buys: float, max_look_s: float = 20.0) -> str | None:
-    """grad-trimquiet's extra screen: skip a token that already had more than `max_buys` buys in Jupiter's 5-minute window
+    """grad-trimboth-v1's extra screen (grad-trimquiet v1-v3 before it moved to the inflow screen): skip a token that already had more than `max_buys` buys in Jupiter's 5-minute window
     at the early look (about +10 s after graduation). Replayed on trimlite's 357 entries (after the repeat-rugger skip,
     +10% take, -2% stop, real 3% cost): 12 of the 18 big losses sat in the 118 trades above 24 buys; skipping them gave
     +$54.50 against +$41.60, positive in both halves (+$34.89 / +$19.61); cutoffs of 20 and 24 were both positive in both
@@ -915,6 +926,44 @@ def repeat_rugger_reason(look: dict[str, Any] | None, listed: set[str], *, min_h
     for wallet, share in look.get("hf_top_wallets") or []:
         if wallet in listed and float(share) >= min_hold_pct:
             return f"repeat rugger {wallet[:8]} holds {float(share):.1f}% at the holder look"
+    return None
+
+
+def pool_inflow_sol(mint: str, graduated_at: float, now: float, *, db_path: str | Path | None = None,
+                    first_within: float = 30.0, max_stale_seconds: float = 90.0) -> float | None:
+    """SOL that outside buyers have added to the pool since its first reserve update after graduation (the newest
+    update at or before `now` minus the first). The first update already includes the opener's buy in the pool's first
+    second, so this is the money that came in after it. None when the recorder (pool_ticks.py) looks down or has no
+    update in the first `first_within` s, so missing data never blocks a buy."""
+    path = Path(db_path or POOL_TICKS_DB)
+    try:
+        written = max((f.stat().st_mtime for f in (path, Path(f"{path}-wal")) if f.exists()), default=0.0)
+        if time.time() - written > max_stale_seconds:
+            return None
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            first = con.execute("SELECT quote_reserve FROM pool_ticks WHERE mint=? AND at BETWEEN ? AND ? ORDER BY at LIMIT 1",
+                                (mint, graduated_at - 2.0, graduated_at + first_within)).fetchone()
+            last = con.execute("SELECT quote_reserve FROM pool_ticks WHERE mint=? AND at<=? ORDER BY at DESC LIMIT 1",
+                               (mint, now)).fetchone()
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error):
+        return None
+    if not first or not last or first[0] is None or last[0] is None:
+        return None
+    return float(last[0]) - float(first[0])
+
+
+def inflow_reason(inflow_sol: float | None, max_sol: float) -> str | None:
+    """grad-trimquiet v4 / grad-trimboth-v1 screen: skip a token when outside buyers already added more than `max_sol`
+    SOL to the pool before the buy. The rugs are a two-wallet pattern (one wallet buys the whole curve for 85 SOL, an
+    'opener' buys ~150 SOL into the pool in its first second, then dumps it once outside money arrives: median 9 SOL
+    in on the 72 autopsied pulls). Replayed on trimlite's 356 entries with the 1-rug skip, +10%/-2%, 3% cost: +$71.06 at
+    12 SOL against +$19.69 without, both halves positive (+$59.2 / +$11.8); the 34 trades over 10 SOL had 21% big
+    losses. No reading (None) is not skipped."""
+    if inflow_sol is not None and inflow_sol > max_sol:
+        return f"inflow: {inflow_sol:.1f} SOL of buyer money already in the pool (limit {max_sol:g})"
     return None
 
 
@@ -1303,6 +1352,7 @@ def record_graduate_entry(path: str | Path, detail: dict[str, Any], *, graduated
         "price_updates_since_graduation": price_updates(fast_db, mint, graduated_at, at),
         "chg_60s_pct": rounded(change_over_last_minute(fast_db, mint, at)),
         "vol_30s_pct": rounded(recent_volatility(fast_db, mint, at)),
+        "pool_inflow_sol": rounded(pool_inflow_sol(mint, graduated_at, at)),
         **(snapshot or {}),
     }
     try:
@@ -1362,12 +1412,13 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet")
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth")
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL", "trimcreator": "GRAD-TRIMCREATOR",
-           "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP", "trimbigwallet": "GRAD-TRIMBIGWALLET", "trimquiet": "GRAD-TRIMQUIET"}.get(args.variant, "GRAD-TAKE")
+           "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP", "trimbigwallet": "GRAD-TRIMBIGWALLET", "trimquiet": "GRAD-TRIMQUIET",
+           "trimboth": "GRAD-TRIMBOTH"}.get(args.variant, "GRAD-TAKE")
     policy = variant_exit_policy(args.variant, grad_runner_policy() if args.variant == "runner" else grad_take_policy())
     pool_exit = args.variant == "latepool"
     pool_reference = _env_float("GRAD_LATE_POOL_REFERENCE", 1.0) > 0    # +30 s screen from the pool feed first
@@ -1514,7 +1565,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                             index.info(mint_), at_, max_graduation_age_s=max_grad_age, min_creator_sol=min_creator_sol,
                             max_creator_launches=max_launches) is None:
                         holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@late")
-                        if args.variant in ("trimcreator", "trimdump", "trimquiet") and now - at_ >= delay - 3:
+                        if args.variant in ("trimcreator", "trimdump", "trimquiet", "trimboth") and now - at_ >= delay - 3:
                             # trimcreator's screen also looks again just before the buy (a creator can sell in
                             # the ~10 s between the late look and the buy)
                             holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@buy")
@@ -1586,8 +1637,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                                           waited_out=time.time() - at >= delay + 8.0)
                                       or (crowd_reason(early_snaps.get(m), _env_float("GRAD_TRIMQUIET_MAX_EARLY_BUYS", 24.0),
                                                        _env_float("GRAD_TRIMQUIET_MAX_LOOK_SECONDS", 20.0))
-                                          if args.variant == "trimquiet" else None)))
-                                  if args.variant in ("trimdump", "trimquiet") else None),
+                                          if args.variant == "trimboth" else None)
+                                      or (inflow_reason(pool_inflow_sol(m, at, time.time()),
+                                                        _env_float("GRAD_MAX_POOL_INFLOW_SOL", 12.0))
+                                          if args.variant in ("trimquiet", "trimboth") else None)))
+                                  if args.variant in ("trimdump", "trimquiet", "trimboth") else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
                                   else "in the 12 s before the buy"),

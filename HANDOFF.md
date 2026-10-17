@@ -38,9 +38,9 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
   the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **29 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **30 processes** (also sends the phone notification: running it pushes).
 
-## What is running (29 processes)
+## What is running (30 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,
@@ -55,7 +55,8 @@ Paper books (ledger `launch_guard_<name>_capital.json`):
 | grad-trimlite-v1 | late + trim skips (busy window, falling volume), no floors | lead book: +$57 on 352, 9 rugs, under break-even |
 | grad-trimcreator-v1 | trimlite entries + skip when the top wallets hold <80% at the late holder look (the creator already sold) | +$22 on 198; screen not proven |
 | grad-trimdump-v1 | trimlite + skip when a wallet with 1+ earlier autopsy rug (v5 2026-10-16 20:02 local, `GRAD_TRIMDUMP_MIN_RUGS=1` in .env, was 3; also used by trimquiet) (`repeat_rug_wallets`, big-take wallets exempt) holds 10%+ at the holder look, with a **+10% take and -2% stop** since 2026-10-16 (`variant_exit_policy`, GRAD_TRIMDUMP_TAKE_PCT / STOP_PCT) | the forward test of the best real-cost replay: trimlite entries + rugger skip +10%/-2% = +$49 on 357 trades, positive Mon-Wed, negative Thu; compare with trimlite (+5%/-1%, same tokens) |
-| grad-trimquiet-v1 | trimdump's rules plus a skip when the token already had more than 24 buys (Jupiter 5-min window) at the +10 s early look (`crowd_reason`, GRAD_TRIMQUIET_MAX_EARLY_BUYS); same +10%/-2% as trimdump | new 2026-10-16; the only rule found at real costs that is positive in both halves (357 trimlite entries: +$54.50 vs +$41.60, 6 of 18 big losses kept), but one feature picked from ~35, so a forward test; trimdump is its control |
+| grad-trimquiet-v1 | v4 (2026-10-16 21:58 local): trimdump v5 rules plus the inflow screen: skip when outside buyers already added more than `GRAD_MAX_POOL_INFLOW_SOL` (12) SOL to the pool before the buy (`pool_inflow_sol` from pool_ticks, `inflow_reason`). The crowd screen moved to trimboth. Why: rugs are an 85 SOL whole-curve buy plus a ~150 SOL pool opener who dumps once buyers add ~9 SOL (median of 72 autopsied pulls) |
+| grad-trimboth-v1 | new 2026-10-16 21:58 local: trimdump v5 rules plus both the crowd screen (`crowd_reason`, >24 buys at the +10 s early look) and the inflow screen; +10%/-2% via GRAD_TRIMBOTH_TAKE_PCT / STOP_PCT |
 | grad-trimbigwallet-v1 | exactly trimlite, but a +15% take when a big-take wallet (`big_take_wallets`, default 2w3nD9Vd) holds 3%+ at the holder look | new 2026-10-15; replay on its 53 trimlite tokens: +9.3% a trade at +15% vs +2.2% at +5% (no exit lag in the replay, so an upper bound) |
 | old-swing-v1 / old-swing-trail-v1 | older tokens, breakouts only since 2026-10-15 (dip buy off); stepped floor vs a floor 10% under the peak | idle; positions opened before 2026-10-12 are a study set, never close them by hand |
 | young-big/trail/dip/combo-v1 | young-token books; entries log `flow_*` 5-minute trading columns since 2026-10-15 | nearly idle; no edge found for 3-12 min tokens |

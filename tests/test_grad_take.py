@@ -1009,3 +1009,30 @@ def test_trimquiet_skips_a_token_that_was_already_crowded_at_the_early_look():
     assert "crowded" in crowd_reason({"buys_5m": 126, "_at_offset": 19.9}, 24.0)
     assert crowd_reason({"buys_5m": 126, "_at_offset": 24.0}, 24.0) is None
     assert crowd_reason({"buys_5m": 126, "_at_offset": 24.0}, 24.0, max_look_s=30.0) is not None
+
+
+def test_inflow_screen_measures_buyer_sol_since_the_opening_tick_and_skips_above_the_limit(tmp_path):
+    import sqlite3
+    import time
+
+    from solana_launch_guard.grad_take_shadow import (
+        GRAD_TRIMBOTH_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, inflow_reason, pool_inflow_sol)
+
+    assert VARIANTS["trimboth"][0] == GRAD_TRIMBOTH_AGENT_ID and "trimboth" in UNLIMITED_VARIANTS
+    db = tmp_path / "ticks.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
+    grad = time.time() - 80
+    # the first update already holds the opener's ~150 SOL; buyers then add 13 SOL; a later tick must not count
+    con.executemany("INSERT INTO pool_ticks VALUES (?,?,?,?,?,?)",
+                    [(grad + 3, "M", 1, 1.0, 236.0, 1.0), (grad + 40, "M", 2, 1.0, 241.0, 1.0),
+                     (grad + 70, "M", 3, 1.0, 249.0, 1.0), (grad + 200, "M", 4, 1.0, 400.0, 1.0)])
+    con.commit()
+    con.close()
+    assert pool_inflow_sol("M", grad, grad + 75, db_path=db) == 13.0
+    assert pool_inflow_sol("M", grad, grad + 50, db_path=db) == 5.0
+    assert pool_inflow_sol("OTHER", grad, grad + 75, db_path=db) is None          # no ticks: unknown, never skipped
+    assert pool_inflow_sol("M", grad - 100, grad + 75, db_path=db) is None        # no tick in the first 30 s
+    assert pool_inflow_sol("M", grad, grad + 75, db_path=db, max_stale_seconds=-1) is None   # recorder looks down
+    assert "inflow: 13.0 SOL" in inflow_reason(13.0, 12.0)
+    assert inflow_reason(12.0, 12.0) is None and inflow_reason(None, 12.0) is None
