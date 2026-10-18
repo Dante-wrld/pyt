@@ -104,9 +104,10 @@ class CurveStore:
                             [tuple(r[c] for c in COLUMNS) for r in rows])
         self.db.commit()
 
-    def add_token(self, mint: str, t: "Token") -> None:
-        self.db.execute("INSERT OR REPLACE INTO curve_tokens VALUES (?,?,?,?,?,?,?,?,?)",
-                        (mint, t.first_at, t.last_at, t.trades, t.buys, t.sells, len(t.buyers), t.max_rsol, int(t.persisted)))
+    def add_tokens(self, tokens: Iterable[tuple[str, "Token"]]) -> None:
+        self.db.executemany("INSERT OR REPLACE INTO curve_tokens VALUES (?,?,?,?,?,?,?,?,?)",
+                            [(mint, t.first_at, t.last_at, t.trades, t.buys, t.sells, len(t.buyers), t.max_rsol,
+                              int(t.persisted)) for mint, t in tokens])
         self.db.commit()
 
 
@@ -162,8 +163,11 @@ class Recorder:
             self.store.add_trades(self.pending)
             self.written += len(self.pending)
             self.pending = []
-        for mint in [m for m, t in self.tokens.items() if now - t.last_at >= self.quiet_seconds]:
-            self.store.add_token(mint, self.tokens.pop(mint))
+        quiet = [m for m, t in self.tokens.items() if now - t.last_at >= self.quiet_seconds]
+        if quiet:
+            self.store.add_tokens([(m, self.tokens[m]) for m in quiet])
+            for m in quiet:
+                del self.tokens[m]
 
 
 async def run(recorder: Recorder, ws_url: str, stall_seconds: float = 45.0) -> None:
@@ -195,7 +199,10 @@ async def run(recorder: Recorder, ws_url: str, stall_seconds: float = 45.0) -> N
             raise
         except Exception as exc:  # noqa: BLE001 - reconnect; the open tokens stay in memory
             LOGGER.warning("curve trades: connection lost (%s); reconnecting in %gs", str(exc)[:120], backoff)
-            recorder.flush(time.time())
+            try:
+                recorder.flush(time.time())
+            except sqlite3.Error as db_exc:          # a locked or full database must not end the recorder
+                LOGGER.warning("curve trades: flush failed (%s); rows stay pending", db_exc)
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30.0)
 

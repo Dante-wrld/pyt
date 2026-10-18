@@ -194,7 +194,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     poll = max(_env_float("BASE_POOLS_POLL_SECONDS", 30.0), 15.0)
     track = _env_float("BASE_POOLS_TRACK_MINUTES", 60.0) * 60
-    keep = _env_float("BASE_POOLS_KEEP_DAYS", 30.0) * 86400
+    keep = _env_float("BASE_POOLS_KEEP_DAYS", 0.0) * 86400     # 0 (default): keep everything; records are not deleted
     store, tracker = BaseStore(args.db), Tracker(track_seconds=track)
     LOGGER.warning("base pools (research only): %s, new pools followed for %g min, polled every %gs", args.db, track / 60, poll)
     backoff, last_discover, last_prune = 0.0, 0.0, 0.0
@@ -205,7 +205,7 @@ def main(argv: list[str] | None = None) -> None:
             written = poll_once(store, tracker, http_get, now, discover=due)
             if due and tracker.discovery_ok:
                 last_discover = now
-            if now - last_prune >= 3600:
+            if keep > 0 and now - last_prune >= 3600:
                 last_prune = now
                 store.prune(now - keep)
             backoff = 0.0

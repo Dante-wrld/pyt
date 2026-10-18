@@ -62,6 +62,7 @@ class TickStore:
         self.prune_every = prune_every
         self.thin_bucket = thin_bucket
         self.last_prune = 0.0
+        self.full_thin_owed = True             # the first successful pass thins everything old
         self.db = sqlite3.connect(str(path), timeout=10)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute(
@@ -79,11 +80,14 @@ class TickStore:
     def flush(self, now: float | None = None) -> int:
         now = time.time() if now is None else now
         if self.keep_seconds and now - self.last_prune >= self.prune_every:
-            first = self.last_prune == 0.0
             self.last_prune = now
             cutoff = now - self.keep_seconds
             # the first pass thins everything old; later passes only the rows that crossed the cutoff since (+ margin)
-            self.thin(cutoff, after=0.0 if first else cutoff - 3 * self.prune_every)
+            try:
+                self.thin(cutoff, after=0.0 if self.full_thin_owed else cutoff - 3 * self.prune_every)
+                self.full_thin_owed = False
+            except sqlite3.OperationalError as exc:   # 'database is locked' while books read it: retry next time
+                LOGGER.warning("pool ticks: thinning skipped (%s); next try in %gs", exc, self.prune_every)
         if not self.pending:
             return 0
         rows, self.pending = self.pending, []

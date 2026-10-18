@@ -55,13 +55,18 @@ def build(buys, sells):
     pending_buys = sorted((b for b in buys if b["status"] == "CONFIRMED" and b["actual_output_raw"]), key=lambda b: b["created_at"])
     lots = defaultdict(deque)           # token -> deque of [date, quantity left, cost left, signature, symbol]
     bi = 0
-    for _, when, s in sorted(events, key=lambda e: e[1]):
-        while bi < len(pending_buys) and pending_buys[bi]["created_at"] <= when:
+
+    def add_buys_until(when):
+        nonlocal bi
+        while bi < len(pending_buys) and (when is None or pending_buys[bi]["created_at"] <= when):
             b = pending_buys[bi]
             bi += 1
             dec = int(b["output_decimals"] or 6)
             lots[b["token_address"]].append([b["created_at"], b["actual_output_raw"] / 10 ** dec, b["input_usdc_raw"] / 1e6,
                                              b["signature"] or "", b["symbol"]])
+
+    for _, when, s in sorted(events, key=lambda e: e[1]):
+        add_buys_until(when)
         if s["status"] != "CONFIRMED":
             skipped[f"sell {s['status']}"] += 1
             continue
@@ -87,6 +92,7 @@ def build(buys, sells):
                 rows.append([f"{qty:,.4f} {s['symbol']}", "VARIOUS", day(s["created_at"]), f"{share:.2f}", "0.00",
                              f"{share:.2f}", "short", "", s["signature"] or "", "NO BASIS: no earlier buy in the database, fill in"])
                 qty = 0.0
+    add_buys_until(None)                # buys after the last sale are still open lots
     open_rows = [[lot[4], day(lot[0]), f"{lot[1]:,.4f}", f"{lot[2]:.2f}", lot[3]]
                  for q in lots.values() for lot in q if lot[1] > 1e-9]
     return rows, open_rows, skipped

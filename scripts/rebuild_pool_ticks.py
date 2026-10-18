@@ -3,7 +3,7 @@
 
     python3 scripts/rebuild_pool_ticks.py build [keep_days=2]   # phase 1: writes launch_guard_pool_ticks.db.new
     python3 scripts/rebuild_pool_ticks.py check                 # integrity check of the new file (slow: do it before the swap)
-    python3 scripts/rebuild_pool_ticks.py swap [--skip-check]   # phase 2: stop the recorder, add the rows written since, swap, restart it by hand
+    python3 scripts/rebuild_pool_ticks.py swap                  # phase 2 (after 'check' says ok): stop the recorder, add the rows written since, swap; restart it by hand
 
 The recorder thins rows older than POOL_TICKS_KEEP_DAYS in place, but SQLite never gives the freed space back to the disk.
 This copies the rows into a fresh file: every tick from the last `keep_days` days at full resolution, and from older rows
@@ -51,7 +51,13 @@ def build(keep_days: float) -> None:
           f"{os.path.getsize(NEW) / 1e9:.2f} GB (marker rowid {top})")
 
 
-def swap(skip_check: bool = False) -> None:
+CHECKED = "launch_guard_pool_ticks.db.new.checked"
+
+
+def swap() -> None:
+    # the integrity check reads the whole file (10+ minutes on a loaded Mac), so it runs BEFORE the recorder is stopped
+    if not os.path.exists(CHECKED) or open(CHECKED).read().strip() != "ok":
+        sys.exit("run 'check' first and wait for 'quick_check: ok' (the recorder keeps running meanwhile)")
     top = int(open(MARK).read())
     subprocess.run(["pkill", "-f", "solana_launch_guard.pool_ticks"], check=False)
     time.sleep(2)
@@ -64,7 +70,7 @@ def swap(skip_check: bool = False) -> None:
                 "WHERE rowid > ? ORDER BY at", (top,))
     added = con.total_changes
     con.commit()
-    ok = "ok" if skip_check else con.execute("PRAGMA quick_check").fetchone()[0]    # --skip-check: checked beforehand, the recorder is down meanwhile
+    ok = "ok"            # checked by 'check' before the recorder stopped; the rows copied since are plain inserts
     n = con.execute("SELECT COUNT(*) FROM pool_ticks").fetchone()[0]
     con.close()
     print(f"copied {added:,} rows written since the build; quick_check {ok}; {n:,} rows")
@@ -75,6 +81,9 @@ def swap(skip_check: bool = False) -> None:
         if os.path.exists(OLD + suffix):
             os.rename(OLD + suffix, KEPT + suffix)
     os.rename(NEW, OLD)
+    for done in (MARK, CHECKED):
+        if os.path.exists(done):
+            os.remove(done)
     print(f"swapped: old file kept as {KEPT} ({os.path.getsize(KEPT) / 1e9:.2f} GB), new file {os.path.getsize(OLD) / 1e9:.2f} GB")
 
 
@@ -82,8 +91,10 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "build":
         build(float(sys.argv[2]) if len(sys.argv) > 2 else 2.0)
     elif len(sys.argv) > 1 and sys.argv[1] == "check":
-        print("quick_check:", sqlite3.connect(f"file:{NEW}?mode=ro", uri=True).execute("PRAGMA quick_check").fetchone()[0])
+        result = sqlite3.connect(f"file:{NEW}?mode=ro", uri=True).execute("PRAGMA quick_check").fetchone()[0]
+        open(CHECKED, "w").write(result)
+        print("quick_check:", result)
     elif len(sys.argv) > 1 and sys.argv[1] == "swap":
-        swap(skip_check="--skip-check" in sys.argv)
+        swap()
     else:
         sys.exit(__doc__)

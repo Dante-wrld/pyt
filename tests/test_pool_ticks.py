@@ -132,3 +132,26 @@ def test_the_tick_store_thins_old_rows_hourly_instead_of_deleting_them(tmp_path)
     plain.add((2.0, "M", 1, 1.0, 1.0, 1.0))
     plain.flush(now=1e9)
     assert plain.db.execute("SELECT COUNT(*) FROM pool_ticks").fetchone()[0] == 2
+
+
+def test_flush_survives_a_locked_database_and_owes_the_full_thin(tmp_path, monkeypatch):
+    import sqlite3
+
+    from solana_launch_guard.pool_ticks import TickStore
+
+    store = TickStore(tmp_path / "t.db", keep_seconds=60.0, prune_every=10.0)
+    calls = []
+
+    def locked(before, *, after=0.0):
+        calls.append(after)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store, "thin", locked)
+    store.add((1.0, "M", 1, 1.0, 2.0, 2.0))
+    assert store.flush(now=1000.0) == 1             # the pending row is still written
+    assert store.full_thin_owed and calls == [0.0]
+    monkeypatch.setattr(store, "thin", lambda before, *, after=0.0: calls.append(after) or 0)
+    store.flush(now=1005.0)                         # not due yet: no retry every second
+    assert calls == [0.0]
+    store.flush(now=1011.0)
+    assert calls == [0.0, 0.0] and not store.full_thin_owed     # the owed full pass ran

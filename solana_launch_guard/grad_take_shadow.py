@@ -1517,14 +1517,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         try:
             now = time.time()
             index.refresh(now)
-            held = list((book.load() or {}).get("agents", {}).get(agent_id, {})
-                        .get("positions", {}))
+            positions_now = (book.load() or {}).get("agents", {}).get(agent_id, {}).get("positions", {})
+            held = list(positions_now)
             due = [(at, m) for at, m in read_graduations(grad_path, now, delay + window)
                    if m not in decided and now - at >= delay]
             wanted = held + [m for _, m in due]
             exit_prices: dict[str, float] = {}
             if pool_exit and held:
-                positions_now = (book.load() or {}).get("agents", {}).get(agent_id, {}).get("positions", {})
                 exit_prices = pool_exit_prices(positions_now, pool_refs, now=now)
                 wanted = [m for m in wanted if m not in exit_prices]     # Jupiter only for what the pool feed lacks
             if pool_exit and now - last_jupiter_call < jupiter_gap:
@@ -1536,7 +1535,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             exit_prices = {**prices, **exit_prices} if pool_exit else prices
             if glitch_guard and held:
                 exit_prices, ignored = drop_price_glitches(
-                    exit_prices, (book.load() or {}).get("agents", {}).get(agent_id, {}).get("positions", {}), now=now,
+                    exit_prices, positions_now, now=now,
                     pool_move_of=lambda m, opened: pool_move_since(m, opened, now, max_age=15.0),
                     skips=glitch_skips, drop_pct=_env_float("GRAD_GLITCH_DROP_PCT", 15.0),
                     agree_pct=_env_float("GRAD_GLITCH_POOL_AGREE_PCT", 7.5),
