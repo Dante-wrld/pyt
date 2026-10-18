@@ -1486,8 +1486,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         delay = _env_float("GRAD_LATE_ENTRY_DELAY_SECONDS", 90.0)
         window = _env_float("GRAD_LATE_ENTRY_WINDOW_SECONDS", 60.0)
     min_liquidity = _env_float("GRAD_TAKE_MIN_LIQUIDITY_USD", 20000.0)
-    # trimdump v6 skips pools over GRAD_TRIMDUMP_MAX_POOL_USD; grad-trimbigpool-v1 trades only those (its own floor)
-    max_liquidity = (_env_float("GRAD_TRIMDUMP_MAX_POOL_USD", 100000.0) or None) if args.variant == "trimdump" else None
+    # trimdump v6 skips pools over GRAD_TRIMDUMP_MAX_POOL_USD, and so do the books built on its rules (trimquiet v5,
+    # trimboth v2) so their comparisons with it differ only by their own screen; grad-trimbigpool-v1 trades only those
+    max_liquidity = ((_env_float("GRAD_TRIMDUMP_MAX_POOL_USD", 100000.0) or None)
+                     if args.variant in ("trimdump", "trimquiet", "trimboth") else None)
     if args.variant == "trimbigpool":
         min_liquidity = _env_float("GRAD_TRIMBIGPOOL_MIN_POOL_USD", 100000.0)
     max_grad_age = _env_float("GRAD_TAKE_MAX_GRADUATION_AGE_SECONDS", 60.0)

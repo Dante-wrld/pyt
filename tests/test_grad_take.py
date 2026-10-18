@@ -1039,8 +1039,6 @@ def test_inflow_screen_measures_buyer_sol_since_the_opening_tick_and_skips_above
 
 
 def test_trimdump_pool_cap_and_trimbigpool_hold_override(monkeypatch):
-    import dataclasses
-
     from solana_launch_guard.grad_take_shadow import (
         GRAD_TRIMBIGPOOL_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, grad_take_policy, variant_exit_policy)
 
