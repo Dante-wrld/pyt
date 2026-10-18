@@ -1036,3 +1036,28 @@ def test_inflow_screen_measures_buyer_sol_since_the_opening_tick_and_skips_above
     assert pool_inflow_sol("M", grad, grad + 75, db_path=db, max_stale_seconds=-1) is None   # recorder looks down
     assert "inflow: 13.0 SOL" in inflow_reason(13.0, 12.0)
     assert inflow_reason(12.0, 12.0) is None and inflow_reason(None, 12.0) is None
+
+
+def test_trimdump_pool_cap_and_trimbigpool_hold_override(monkeypatch):
+    import dataclasses
+
+    from solana_launch_guard.grad_take_shadow import (
+        GRAD_TRIMBIGPOOL_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, grad_take_policy, variant_exit_policy)
+
+    assert VARIANTS["trimbigpool"][0] == GRAD_TRIMBIGPOOL_AGENT_ID and "trimbigpool" in UNLIMITED_VARIANTS
+    base = grad_take_policy()
+    monkeypatch.setenv("GRAD_TRIMBIGPOOL_TAKE_PCT", "10")
+    monkeypatch.setenv("GRAD_TRIMBIGPOOL_STOP_PCT", "2")
+    monkeypatch.setenv("GRAD_TRIMBIGPOOL_HOLD_SECONDS", "1800")
+    p = variant_exit_policy("trimbigpool", base)
+    assert (p.early_take_pct, p.stop_loss_pct, p.max_hold_seconds) == (10.0, 2.0, 1800.0)
+    assert p.stagnation_window_seconds >= 3600.0
+    assert variant_exit_policy("trimlite", base) == base                       # no override: unchanged
+
+
+def test_trimdump_skips_a_pool_over_the_cap(tmp_path):
+    outcome, detail = _enter(_book(tmp_path), pool=150_000.0, max_liquidity_usd=100_000.0)
+    assert outcome == "skip" and "over the $100,000 cap" in detail["reason"]
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    assert _enter(_book(tmp_path / "a"), pool=60_000.0, max_liquidity_usd=100_000.0)[0] == "bought"
+    assert _enter(_book(tmp_path / "b"), pool=150_000.0)[0] == "bought"              # no cap set: unchanged
