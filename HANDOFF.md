@@ -40,6 +40,8 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
   Claude harness; use an until-loop or a background script.
 * `scripts/status_report.py` expects **30 processes** (also sends the phone notification: running it pushes).
 
+* Archive: old data moved off the Mac lives on the external USB drive "nyash" at `/Volumes/nyash/pyt_archive/<date>/` (README per folder). 2026-10-18: the full-resolution `launch_guard_pool_ticks.db.pre_thin` (2026-10-09..10-18) and the first curve-recorder test DB. Copy back next to the bot for per-swap autopsies older than 2 days.
+
 ## What is running (30 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
