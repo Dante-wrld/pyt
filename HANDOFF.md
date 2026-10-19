@@ -42,6 +42,8 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
 
 * Archive: old data moved off the Mac lives on the external USB drive "nyash" at `/Volumes/nyash/pyt_archive/<date>/` (README per folder). 2026-10-18: the full-resolution `launch_guard_pool_ticks.db.pre_thin` (2026-10-09..10-18) and the first curve-recorder test DB. Copy back next to the bot for per-swap autopsies older than 2 days.
 
+* Rugger watch list: `python3 scripts/rugger_watch.py` (read-only; writes rugger_watch_report.md). Shows every rug wallet's tokens at +10%/-2% and the real cost, and flags EXEMPT-READY at 30+ entries, 89%+ hit, rug rate under 8%, positive in both halves. Watching AcGLjWVZ and 3hDAFWWi (named 2026-10-18). Exempting by hit rate alone was tested time-aware and loses (see 2026-10-18 notes), so nothing changes a book until a wallet is flagged.
+
 ## What is running (31 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
