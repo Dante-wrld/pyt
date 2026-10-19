@@ -44,6 +44,8 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
 
 * Rugger watch list: `python3 scripts/rugger_watch.py` (read-only; writes rugger_watch_report.md). Shows every rug wallet's tokens at +10%/-2% and the real cost, and flags EXEMPT-READY at 30+ entries, 89%+ hit, rug rate under 8%, positive in both halves. Watching AcGLjWVZ and 3hDAFWWi (named 2026-10-18). Exempting by hit rate alone was tested time-aware and loses (see 2026-10-18 notes), so nothing changes a book until a wallet is flagged.
 
+* After a reboot or crash: `scripts/bot.sh start` brings back every paper process (safe to run twice; `scripts/bot.sh status` lists any that are down; it never starts live_trial.py). The books keep their open positions in their ledger files, so a restart only costs the ticks missed meanwhile.
+
 ## What is running (30 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
