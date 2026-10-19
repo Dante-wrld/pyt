@@ -5,7 +5,7 @@
 #   scripts/bot.sh stop      # stops them all (the books keep their open positions in their ledger files)
 #   scripts/bot.sh status    # which are up
 #
-# The list matches HANDOFF.md "What is running" (16 processes: the app starts its own portfolio-display window).
+# The list matches HANDOFF.md "What is running" (17 processes: the app starts its own portfolio-display window).
 # Since 2026-10-19 only trimlite (and its original-accounting copy trimorig) trade; every other book is retired and NOT here.
 cd "$(dirname "$0")/.." || exit 1
 PY=${PY:-python3}
@@ -27,6 +27,7 @@ PROCS=(
   "swap_quote_watch|swap_quote_watch.log|-m solana_launch_guard.swap_quote_watch"
   "grad_trimlite|grad_trimlite_shadow.log|-m solana_launch_guard.grad_take_shadow --variant trimlite"
   "grad_trimorig|grad_trimorig_shadow.log|-m solana_launch_guard.grad_take_shadow --variant trimorig"
+  "grad_trim6|grad_trim6_shadow.log|-m solana_launch_guard.grad_take_shadow --variant trim6"
 )
 
 running() { pgrep -f -- "$1\$" >/dev/null 2>&1; }
@@ -52,6 +53,6 @@ case "${1:-status}" in
       IFS='|' read -r name log args <<<"$entry"
       if running "$args"; then up=$((up+1)); else echo "DOWN     $name"; fi
     done
-    echo "$up of ${#PROCS[@]} up (the app opens its own portfolio window, the 16th process)" ;;
+    echo "$up of ${#PROCS[@]} up (the app opens its own portfolio window, the 17th process)" ;;
   *) echo "usage: $0 start|stop|status"; exit 2 ;;
 esac

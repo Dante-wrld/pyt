@@ -38,7 +38,7 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
   the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **16 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **17 processes** (also sends the phone notification: running it pushes).
 
 * Archive: old data moved off the Mac lives on the external USB drive "nyash" at `/Volumes/nyash/pyt_archive/<date>/` (README per folder). 2026-10-18: the full-resolution `launch_guard_pool_ticks.db.pre_thin` (2026-10-09..10-18) and the first curve-recorder test DB. Copy back next to the bot for per-swap autopsies older than 2 days.
 
@@ -50,7 +50,9 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
 
 * Position holder watch (started 2026-10-19): `position_holder_watch` reads the top wallets of each token trimlite/trimorig hold every 5 s (and 40 s after exit) into `launch_guard_position_holders.jsonl`; `python3 scripts/holder_precursor_report.py` checks whether the dumping wallet moves before a pull (needs ~20 pulls, about 4-5 days). Research only.
 
-## What is running (16 processes)
+* `grad-trim6-v1` (2026-10-19 16:16 local): trimdump v7's entry rules (busy/volume screens, rug-rate wallet list, $100k pool cap) with a +6% take and -2% stop; replay on 305 trimlite entries +$20.39 (both halves positive). Forward test only; compare with trimlite with `scripts/book_update.py`.
+
+## What is running (17 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,

@@ -269,6 +269,16 @@ class GradTrimOrigCapitalBook(CapitalBook):
     )
 
 
+GRAD_TRIM6_AGENT_ID = "grad-trim6-v1"
+DEFAULT_GRAD_TRIM6_BOOK = "launch_guard_grad_trim6_capital.json"
+
+
+class GradTrim6CapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIM6_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 GRAD_RUNNER_AGENT_ID = "grad-runner-v1"
 DEFAULT_GRAD_RUNNER_BOOK = "launch_guard_grad_runner_capital.json"
 
@@ -303,8 +313,9 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "trimbigpool": (GRAD_TRIMBIGPOOL_AGENT_ID, GradTrimBigPoolCapitalBook, "GRAD_TRIMBIGPOOL_BOOK_PATH",
                     DEFAULT_GRAD_TRIMBIGPOOL_BOOK),
     "trimorig": (GRAD_TRIMORIG_AGENT_ID, GradTrimOrigCapitalBook, "GRAD_TRIMORIG_BOOK_PATH", DEFAULT_GRAD_TRIMORIG_BOOK),
+    "trim6": (GRAD_TRIM6_AGENT_ID, GradTrim6CapitalBook, "GRAD_TRIM6_BOOK_PATH", DEFAULT_GRAD_TRIM6_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -1494,13 +1505,13 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig")
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6")
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL", "trimcreator": "GRAD-TRIMCREATOR",
            "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP", "trimbigwallet": "GRAD-TRIMBIGWALLET", "trimquiet": "GRAD-TRIMQUIET",
-           "trimboth": "GRAD-TRIMBOTH", "trimbigpool": "GRAD-TRIMBIGPOOL", "trimorig": "GRAD-TRIMORIG"}.get(args.variant, "GRAD-TAKE")
+           "trimboth": "GRAD-TRIMBOTH", "trimbigpool": "GRAD-TRIMBIGPOOL", "trimorig": "GRAD-TRIMORIG", "trim6": "GRAD-TRIM6"}.get(args.variant, "GRAD-TAKE")
     policy = variant_exit_policy(args.variant, grad_runner_policy() if args.variant == "runner" else grad_take_policy())
     pool_exit = args.variant == "latepool"
     pool_reference = _env_float("GRAD_LATE_POOL_REFERENCE", 1.0) > 0    # +30 s screen from the pool feed first
@@ -1549,7 +1560,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     # trimdump v6 skips pools over GRAD_TRIMDUMP_MAX_POOL_USD, and so do the books built on its rules (trimquiet v5,
     # trimboth v2) so their comparisons with it differ only by their own screen; grad-trimbigpool-v1 trades only those
     max_liquidity = ((_env_float("GRAD_TRIMDUMP_MAX_POOL_USD", 100000.0) or None)
-                     if args.variant in ("trimdump", "trimquiet", "trimboth") else None)
+                     if args.variant in ("trimdump", "trimquiet", "trimboth", "trim6") else None)
     if args.variant == "trimbigpool":
         min_liquidity = _env_float("GRAD_TRIMBIGPOOL_MIN_POOL_USD", 100000.0)
     max_grad_age = _env_float("GRAD_TAKE_MAX_GRADUATION_AGE_SECONDS", 60.0)
@@ -1653,7 +1664,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                             index.info(mint_), at_, max_graduation_age_s=max_grad_age, min_creator_sol=min_creator_sol,
                             max_creator_launches=max_launches) is None:
                         holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@late")
-                        if args.variant in ("trimcreator", "trimdump", "trimquiet", "trimboth", "trimbigpool") and now - at_ >= delay - 3:
+                        if args.variant in ("trimcreator", "trimdump", "trimquiet", "trimboth", "trimbigpool", "trim6") and now - at_ >= delay - 3:
                             # trimcreator's screen also looks again just before the buy (a creator can sell in
                             # the ~10 s between the late look and the buy)
                             holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@buy")
@@ -1732,7 +1743,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                                       or (inflow_reason(pool_inflow_sol(m, at, time.time()),
                                                         _env_float("GRAD_MAX_POOL_INFLOW_SOL", 12.0))
                                           if args.variant in ("trimquiet", "trimboth") else None)))
-                                  if args.variant in ("trimdump", "trimquiet", "trimboth", "trimbigpool") else None),
+                                  if args.variant in ("trimdump", "trimquiet", "trimboth", "trimbigpool", "trim6") else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
                                   else "in the 12 s before the buy"),

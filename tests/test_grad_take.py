@@ -1084,3 +1084,14 @@ def test_trimorig_is_registered_with_its_own_ledger():
     assert VARIANTS["trimorig"][0] == GRAD_TRIMORIG_AGENT_ID and "trimorig" in UNLIMITED_VARIANTS
     assert VARIANTS["trimorig"][3] == "launch_guard_grad_trimorig_capital.json"
     assert VARIANTS["trimorig"][3] != VARIANTS["trimlite"][3]
+
+
+def test_trim6_is_registered_and_takes_six_with_a_two_percent_stop(monkeypatch):
+    from solana_launch_guard.grad_take_shadow import GRAD_TRIM6_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, grad_take_policy, variant_exit_policy
+
+    assert VARIANTS["trim6"][0] == GRAD_TRIM6_AGENT_ID and "trim6" in UNLIMITED_VARIANTS
+    assert VARIANTS["trim6"][3] == "launch_guard_grad_trim6_capital.json"
+    monkeypatch.setenv("GRAD_TRIM6_TAKE_PCT", "6")
+    monkeypatch.setenv("GRAD_TRIM6_STOP_PCT", "2")
+    p = variant_exit_policy("trim6", grad_take_policy())
+    assert (p.early_take_pct, p.stop_loss_pct) == (6.0, 2.0)

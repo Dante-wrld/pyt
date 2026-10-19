@@ -57,7 +57,7 @@ for book in LIVE:
 print(f"  all live books {total:+.2f} | without the control shadow {total - shadow:+.2f} (current versions only: retired books and a fresh version start at 0)")
 
 print("\nPAIRED (same tokens, since the newer version started)")
-for a, b in (("grad-trimlite-v1", "grad-trimcreator-v1"), ("grad-late-v1", "grad-trimlite-v1"), ("grad-trimlite-v1", "grad-trim-v1"), ("grad-trimlite-v1", "grad-trimlow-v1"), ("grad-trimlite-v1", "grad-trimdump-v1"), ("grad-trimlite-v1", "grad-trimbigwallet-v1"), ("grad-trimdump-v1", "grad-trimquiet-v1"), ("grad-trimdump-v1", "grad-trimboth-v1"), ("grad-trimquiet-v1", "grad-trimboth-v1"), ("grad-trimlite-v1", "grad-trimorig-v1")):
+for a, b in (("grad-trimlite-v1", "grad-trimcreator-v1"), ("grad-late-v1", "grad-trimlite-v1"), ("grad-trimlite-v1", "grad-trim-v1"), ("grad-trimlite-v1", "grad-trimlow-v1"), ("grad-trimlite-v1", "grad-trimdump-v1"), ("grad-trimlite-v1", "grad-trimbigwallet-v1"), ("grad-trimdump-v1", "grad-trimquiet-v1"), ("grad-trimdump-v1", "grad-trimboth-v1"), ("grad-trimquiet-v1", "grad-trimboth-v1"), ("grad-trimlite-v1", "grad-trimorig-v1"), ("grad-trimlite-v1", "grad-trim6-v1")):
     if a not in LIVE or b not in LIVE:
         continue
     start = max(V[a]["since"], V[b]["since"])
