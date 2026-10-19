@@ -106,6 +106,6 @@
   },
   "grad-trimbigpool-v1": {
     "since": "2026-10-18T20:52:16",
-    "label": "v1 new 2026-10-18 13:52 local: trimdump's rules but ONLY pools of $100k+ (GRAD_TRIMBIGPOOL_MIN_POOL_USD), +10% take, -2% stop, 30-minute hold (GRAD_TRIMBIGPOOL_HOLD_SECONDS): tests whether the slow big pools reach +10% given more time (median peak +3.4% in 10 min)"
+    "label": "RETIRED 2026-10-19 13:45 local (owner: -48.18 on 31 trades, 5 rugs at 16%: three -99/-100% rugs on 758-5,065 SOL pools; a 30-minute hold did not lift the big pools, flat +0.2% to +4.7%); before: v1 new 2026-10-18 13:52 local: trimdump's rules but ONLY pools of $100k+ (GRAD_TRIMBIGPOOL_MIN_POOL_USD), +10% take, -2% stop, 30-minute hold (GRAD_TRIMBIGPOOL_HOLD_SECONDS): tests whether the slow big pools reach +10% given more time (median peak +3.4% in 10 min)"
   }
 }
