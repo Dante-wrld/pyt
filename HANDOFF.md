@@ -38,7 +38,7 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
   the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **30 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **15 processes** (also sends the phone notification: running it pushes).
 
 * Archive: old data moved off the Mac lives on the external USB drive "nyash" at `/Volumes/nyash/pyt_archive/<date>/` (README per folder). 2026-10-18: the full-resolution `launch_guard_pool_ticks.db.pre_thin` (2026-10-09..10-18) and the first curve-recorder test DB. Copy back next to the bot for per-swap autopsies older than 2 days.
 
@@ -46,7 +46,9 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
 
 * After a reboot or crash: `scripts/bot.sh start` brings back every paper process (safe to run twice; `scripts/bot.sh status` lists any that are down; it never starts live_trial.py). The books keep their open positions in their ledger files, so a restart only costs the ticks missed meanwhile.
 
-## What is running (30 processes)
+* **2026-10-19: all books retired except trimlite** (owner request; every ledger backed up in `.book_backups/*20261019_retire_all*`; old-swing left 65+10 paper positions open, frozen at their last prices). Running now: trimlite (3% cost, glitch guard) and `grad-trimorig-v1` (the same rules with the original 1.2% cost and no glitch guard, own ledger, so old-style numbers can be compared), plus the recorders and the app. `scripts/bot.sh` lists exactly these.
+
+## What is running (15 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,

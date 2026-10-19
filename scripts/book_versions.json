@@ -2,27 +2,27 @@
   "_note": "Start of each book's CURRENT version (UTC, as the books store opened_at). Status figures count only trades opened at or after this, so a change never mixes with the results of an older version. Add or change the entry whenever a book's entry, exit or filter rules change.",
   "grad-shadow-v1": {
     "since": "2026-10-16T06:20:11",
-    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); contro"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); contro"
   },
   "grad-late-v1": {
     "since": "2026-10-16T06:20:09",
-    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s "
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s "
   },
   "young-big-v1": {
     "since": "2026-10-16T06:20:12",
-    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
   },
   "young-trail-v1": {
     "since": "2026-10-16T06:20:13",
-    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
   },
   "young-dip-v1": {
     "since": "2026-10-16T06:20:14",
-    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: calm polled tokens read as flat, not unreadable (gap fill); before: unreadable-reading skip, 10-10 22:52"
   },
   "young-combo-v1": {
     "since": "2026-10-16T06:20:15",
-    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: v3 2026-10-15 02:07 local: the re-buy now skips a token up more than 3% in the last minute (the same rule as the normal entry); before: calm polled tokens read as flat, not unreadable (gap fill); befo"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: v3 2026-10-15 02:07 local: the re-buy now skips a token up more than 3% in the last minute (the same rule as the normal entry); before: calm polled tokens read as flat, not unreadable (gap fill); befo"
   },
   "momentum-take-v1": {
     "since": "2026-10-12T20:06:16",
@@ -30,11 +30,11 @@
   },
   "old-swing-v1": {
     "since": "2026-10-15T09:51:21",
-    "label": "v4 2026-10-15 02:50 local: dip buy removed (breakouts only); before: v3: calm rule + typical hourly move capped at 3% (v2 calm-rule results: 7 trades +4.86)"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: v4 2026-10-15 02:50 local: dip buy removed (breakouts only); before: v3: calm rule + typical hourly move capped at 3% (v2 calm-rule results: 7 trades +4.86)"
   },
   "grad-trim-v1": {
     "since": "2026-10-16T06:15:10",
-    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s "
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s "
   },
   "grad-trimlite-v1": {
     "since": "2026-10-16T06:15:09",
@@ -50,7 +50,7 @@
   },
   "old-swing-trail-v1": {
     "since": "2026-10-15T09:51:21",
-    "label": "v3 2026-10-15 02:50 local: dip buy removed (breakouts only); before: v2: calm rule + typical hourly move capped at 3%, floor 10% under the peak"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: v3 2026-10-15 02:50 local: dip buy removed (breakouts only); before: v2: calm rule + typical hourly move capped at 3%, floor 10% under the peak"
   },
   "grad-latepool-v1": {
     "since": "2026-10-12T19:03:52",
@@ -58,7 +58,7 @@
   },
   "grad-trimcreator-v1": {
     "since": "2026-10-16T06:15:11",
-    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v2: cr"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); v2: cr"
   },
   "grad-trimlow-v1": {
     "since": "2026-10-15T13:51:31",
@@ -90,22 +90,26 @@
   },
   "grad-trimdump-v1": {
     "since": "2026-10-19T05:52:39",
-    "label": "v7 2026-10-18 22:52 local: rug list by RATE - skip a wallet only if rugs / tokens it held 9%+ at the +75 s look is 2%+ (GRAD_TRIMDUMP_MIN_RUG_RATE); lets 7Ud5vgBF (1 rug in 83) back in; replay 434 trades, 21 big losses, +$30.66 vs +$22.07 at 1+ rug (4% breaks: 27 big losses); before: v6 2026-10-18 13:52 local: skips pools over $100k (GRAD_TRIMDUMP_MAX_POOL_USD): on 409 replayed entries big pools hit +10% in 10 min 3% of the time (100 of 107 timed out) vs 89% for ~$50k pools; replay +$34.90 vs +$20.13, both halves better; live v5: 25 of 27 big-pool trades timed out; before: v5 2026-10-16 20:02 local: repeat-rugger skip now lists any wallet with 1+ autopsied rug (GRAD_TRIMDUMP_MIN_RUGS=1, was 3); replay of trimlite's 450 entries at +10%/-2%, 3% cost: +$17.55 vs +$3.72, both halves better; 6ACuW6k2 rugged DADUSbuS 38 min before it rugged 6mCc3ZKa (-88%); before: v4 2026-10-16 local: +10% take and -2% stop (GRAD_TRIMDUMP_TAKE_PCT / STOP_PCT) on top of the repeat-rugger skip, real 3% cost; real-cost replay of trimlite's entries: +$49.46 vs +$30.62 at +10%/-1%; before: v3 2026-10-15 23:33 local: the big-take wallets (now also 5BrqtHWE, HfzLyTvZ) are left out of the re"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: v7 2026-10-18 22:52 local: rug list by RATE - skip a wallet only if rugs / tokens it held 9%+ at the +75 s look is 2%+ (GRAD_TRIMDUMP_MIN_RUG_RATE); lets 7Ud5vgBF (1 rug in 83) back in; replay 434 trades, 21 big losses, +$30.66 vs +$22.07 at 1+ rug (4% breaks: 27 big losses); before: v6 2026-10-18 13:52 local: skips pools over $100k (GRAD_TRIMDUMP_MAX_POOL_USD): on 409 replayed entries big pools hit +10% in 10 min 3% of the time (100 of 107 timed out) vs 89% for ~$50k pools; replay +$34.90 vs +$20.13, both halves better; live v5: 25 of 27 big-pool trades timed out; before: v5 2026-10-16 20:02 local: repeat-rugger skip now lists any wallet with 1+ autopsied rug (GRAD_TRIMDUMP_MIN_RUGS=1, was 3); replay of trimlite's 450 entries at +10%/-2%, 3% cost: +$17.55 vs +$3.72, both halves better; 6ACuW6k2 rugged DADUSbuS 38 min before it rugged 6mCc3ZKa (-88%); before: v4 2026-10-16 local: +10% take and -2% stop (GRAD_TRIMDUMP_TAKE_PCT / STOP_PCT) on top of the repeat-rugger skip, real 3% cost; real-cost replay of trimlite's entries: +$49.46 vs +$30.62 at +10%/-1%; before: v3 2026-10-15 23:33 local: the big-take wallets (now also 5BrqtHWE, HfzLyTvZ) are left out of the re"
   },
   "grad-trimbigwallet-v1": {
     "since": "2026-10-16T06:33:33",
-    "label": "v3 2026-10-15 23:33 local: +15% take for 2w3nD9Vd, 5BrqtHWE and HfzLyTvZ (GRAD_BIG_TAKE_WALLETS), real 3% cost; owner: fixed ~3-day run before deciding retirement; before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: v3 2026-10-15 23:33 local: +15% take for 2w3nD9Vd, 5BrqtHWE and HfzLyTvZ (GRAD_BIG_TAKE_WALLETS), real 3% cost; owner: fixed ~3-day run before deciding retirement; before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:"
   },
   "grad-trimquiet-v1": {
     "since": "2026-10-19T05:52:41",
-    "label": "v6 2026-10-18 22:52 local: the trimdump v7 rug-rate list; before: v5 2026-10-18 local: also skips pools over $100k (the trimdump v6 cap) so the comparison with trimdump differs only by the inflow screen; before: v4 2026-10-16 21:58 local: crowd screen OFF, new inflow screen ON: skip when outside buyers already added more than 12 SOL to the pool before the buy (GRAD_MAX_POOL_INFLOW_SOL; rugs = 85 SOL curve buy + ~150 SOL pool opener who dumps at a median 9 SOL of buyer inflow); on trimdump v5 rules (1-rug list, +10%/-2%); replay +$71.06 vs +$19.69, both halves positive; before: v3 2026-10-16 20:02 local: same 1-rug repeat-rugger list as trimdump v5 (GRAD_TRIMDUMP_MIN_RUGS=1) so the crowd screen stays the only difference; before: v2 2026-10-16 01:26 local: the crowd screen only uses an early look taken by +20 s (GRAD_TRIMQUIET_MAX_LOOK_SECONDS); a late look after 429 retries counts more buys and skipped a +10% winner; replay: 247 trades, 7 big losses, +$49.72, both halves positive; before: v1 new 2026-10-16 01:15 local: trimdump (repeat-rugger skip, +10% take, -2% stop) plus a skip when the token had more than 24 buys in Jupiter's 5-min window at the +10 s early look; replay: +$54.50 vs +$41.60, positive in both halves"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: v6 2026-10-18 22:52 local: the trimdump v7 rug-rate list; before: v5 2026-10-18 local: also skips pools over $100k (the trimdump v6 cap) so the comparison with trimdump differs only by the inflow screen; before: v4 2026-10-16 21:58 local: crowd screen OFF, new inflow screen ON: skip when outside buyers already added more than 12 SOL to the pool before the buy (GRAD_MAX_POOL_INFLOW_SOL; rugs = 85 SOL curve buy + ~150 SOL pool opener who dumps at a median 9 SOL of buyer inflow); on trimdump v5 rules (1-rug list, +10%/-2%); replay +$71.06 vs +$19.69, both halves positive; before: v3 2026-10-16 20:02 local: same 1-rug repeat-rugger list as trimdump v5 (GRAD_TRIMDUMP_MIN_RUGS=1) so the crowd screen stays the only difference; before: v2 2026-10-16 01:26 local: the crowd screen only uses an early look taken by +20 s (GRAD_TRIMQUIET_MAX_LOOK_SECONDS); a late look after 429 retries counts more buys and skipped a +10% winner; replay: 247 trades, 7 big losses, +$49.72, both halves positive; before: v1 new 2026-10-16 01:15 local: trimdump (repeat-rugger skip, +10% take, -2% stop) plus a skip when the token had more than 24 buys in Jupiter's 5-min window at the +10 s early look; replay: +$54.50 vs +$41.60, positive in both halves"
   },
   "grad-trimboth-v1": {
     "since": "2026-10-19T05:52:42",
-    "label": "v3 2026-10-18 22:52 local: the trimdump v7 rug-rate list; before: v2 2026-10-18 local: also skips pools over $100k (the trimdump v6 cap); before: v1 new 2026-10-16 21:58 local: trimdump v5 rules (1-rug list, +10%/-2%) plus BOTH the crowd screen (>24 buys at the +10 s early look) and the inflow screen (>12 SOL of buyer money in the pool before the buy); owner asked for a book with both"
+    "label": "RETIRED 2026-10-19 16:00 local (owner: retire all books, keep only trimlite; ledger backed up in .book_backups/*20261019_retire_all*); before: v3 2026-10-18 22:52 local: the trimdump v7 rug-rate list; before: v2 2026-10-18 local: also skips pools over $100k (the trimdump v6 cap); before: v1 new 2026-10-16 21:58 local: trimdump v5 rules (1-rug list, +10%/-2%) plus BOTH the crowd screen (>24 buys at the +10 s early look) and the inflow screen (>12 SOL of buyer money in the pool before the buy); owner asked for a book with both"
   },
   "grad-trimbigpool-v1": {
     "since": "2026-10-18T20:52:16",
     "label": "RETIRED 2026-10-19 13:45 local (owner: -48.18 on 31 trades, 5 rugs at 16%: three -99/-100% rugs on 758-5,065 SOL pools; a 30-minute hold did not lift the big pools, flat +0.2% to +4.7%); before: v1 new 2026-10-18 13:52 local: trimdump's rules but ONLY pools of $100k+ (GRAD_TRIMBIGPOOL_MIN_POOL_USD), +10% take, -2% stop, 30-minute hold (GRAD_TRIMBIGPOOL_HOLD_SECONDS): tests whether the slow big pools reach +10% given more time (median peak +3.4% in 10 min)"
+  },
+  "grad-trimorig-v1": {
+    "since": "2026-10-19T23:03:21",
+    "label": "v1 new 2026-10-19 16:03 local: trimlite as first built, its own ledger: +5% take, -1% stop, 10 min, 1.2% cost + impact (GRAD_TRIMORIG_COST_PCT) and NO price-glitch guard (GRAD_TRIMORIG_GLITCH_GUARD=0); runs beside grad-trimlite-v1 (3% cost, glitch guard) on the same tokens"
   }
 }

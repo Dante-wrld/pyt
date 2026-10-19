@@ -1076,3 +1076,11 @@ def test_rug_rate_wallets_lists_only_wallets_with_a_high_rug_rate(tmp_path):
     hw.write_text("\n".join(json.dumps(r) for r in looks) + "\n")
     listed = rug_rate_wallets(0.02, autopsy_path=str(aut), holder_path=str(hw), cache_seconds=0)
     assert listed == {"BAD", "NOLOOK"}            # 1/80 = 1.25% comes back; 2/10 stays; no look on record = 100%
+
+
+def test_trimorig_is_registered_with_its_own_ledger():
+    from solana_launch_guard.grad_take_shadow import GRAD_TRIMORIG_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS
+
+    assert VARIANTS["trimorig"][0] == GRAD_TRIMORIG_AGENT_ID and "trimorig" in UNLIMITED_VARIANTS
+    assert VARIANTS["trimorig"][3] == "launch_guard_grad_trimorig_capital.json"
+    assert VARIANTS["trimorig"][3] != VARIANTS["trimlite"][3]
