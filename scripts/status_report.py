@@ -47,7 +47,7 @@ BOOKS = [("momentum-take-v1", "launch_guard_momentum_take_capital.json", 10),
          ("grad-trimboth-v1", "launch_guard_grad_trimboth_capital.json", 10),
          ("grad-trimbigpool-v1", "launch_guard_grad_trimbigpool_capital.json", 10),
          ("grad-trimorig-v1", "launch_guard_grad_trimorig_capital.json", 10),
-         ("grad-trim6-v1", "launch_guard_grad_trim6_capital.json", 10),
+         ("grad-trim6-v1", "launch_guard_grad_trim6_capital.json", 20),
          ]
 VERSIONS = {k: v for k, v in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "book_versions.json"))).items()
             if not k.startswith("_")}

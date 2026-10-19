@@ -1543,7 +1543,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         if not two_peak.take <= two_peak.band < two_peak.target or not 0 < two_peak.keep < 1:
             raise ValueError("GRAD_FILTER band/target must satisfy take <= band < target and keep be in (0, 1)")
         policy = dataclasses.replace(policy, early_take_pct=two_peak.target)
-    order_usd = _env_float("GRAD_TAKE_ORDER_USD", 10.0)
+    order_usd = _env_float(f"GRAD_{args.variant.upper()}_ORDER_USD", 0.0) or _env_float("GRAD_TAKE_ORDER_USD", 10.0)   # per-book size: grad-trim6-v1
     max_open = (int(_env_float("GRAD_SHADOW_MAX_OPEN_POSITIONS", SHADOW_MAX_OPEN)) if args.variant in UNLIMITED_VARIANTS
                 else int(_env_float("GRAD_TAKE_MAX_OPEN_POSITIONS", 4)))
     # per-book overrides, used by grad-trimorig-v1 (trimlite as first built: 1.2% cost, no glitch guard)

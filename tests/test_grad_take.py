@@ -1095,3 +1095,12 @@ def test_trim6_is_registered_and_takes_six_with_a_two_percent_stop(monkeypatch):
     monkeypatch.setenv("GRAD_TRIM6_STOP_PCT", "2")
     p = variant_exit_policy("trim6", grad_take_policy())
     assert (p.early_take_pct, p.stop_loss_pct) == (6.0, 2.0)
+
+
+def test_a_book_can_set_its_own_order_size(monkeypatch):
+    from solana_launch_guard.grad_take_shadow import _env_float
+
+    monkeypatch.setenv("GRAD_TAKE_ORDER_USD", "10")
+    monkeypatch.setenv("GRAD_TRIM6_ORDER_USD", "20")
+    assert (_env_float("GRAD_TRIM6_ORDER_USD", 0.0) or _env_float("GRAD_TAKE_ORDER_USD", 10.0)) == 20.0
+    assert (_env_float("GRAD_TRIMLITE_ORDER_USD", 0.0) or _env_float("GRAD_TAKE_ORDER_USD", 10.0)) == 10.0
