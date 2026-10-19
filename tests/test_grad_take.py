@@ -1059,3 +1059,20 @@ def test_trimdump_skips_a_pool_over_the_cap(tmp_path):
     (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
     assert _enter(_book(tmp_path / "a"), pool=60_000.0, max_liquidity_usd=100_000.0)[0] == "bought"
     assert _enter(_book(tmp_path / "b"), pool=150_000.0)[0] == "bought"              # no cap set: unchanged
+
+
+def test_rug_rate_wallets_lists_only_wallets_with_a_high_rug_rate(tmp_path):
+    import json
+
+    from solana_launch_guard.grad_take_shadow import rug_rate_wallets
+
+    aut, hw = tmp_path / "a.jsonl", tmp_path / "h.jsonl"
+    aut.write_text("\n".join(json.dumps(r) for r in [
+        {"seller": "CLEANISH"}, {"seller": "BAD"}, {"seller": "BAD"}, {"seller": "NOLOOK"},
+        {"seller": "CREATOR", "seller_is_creator": True}]) + "\n")
+    looks = [{"mint": f"M{i}", "target_s": 75.0, "top_wallets": [["CLEANISH", 13.5]]} for i in range(80)]
+    looks += [{"mint": f"B{i}", "target_s": 75.0, "top_wallets": [["BAD", 13.4]]} for i in range(10)]
+    looks += [{"mint": "X", "target_s": 60.0, "top_wallets": [["BAD", 13.4]]}]            # only the +75 s look counts
+    hw.write_text("\n".join(json.dumps(r) for r in looks) + "\n")
+    listed = rug_rate_wallets(0.02, autopsy_path=str(aut), holder_path=str(hw), cache_seconds=0)
+    assert listed == {"BAD", "NOLOOK"}            # 1/80 = 1.25% comes back; 2/10 stays; no look on record = 100%

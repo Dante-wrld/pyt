@@ -904,6 +904,54 @@ def repeat_rug_wallets(path: str = "launch_guard_rug_autopsy.jsonl", min_rugs: i
     return {wallet for wallet, n in counts.items() if n >= min_rugs}
 
 
+_RATE_CACHE: dict[str, Any] = {}
+
+
+def rug_rate_wallets(min_rate: float, *, autopsy_path: str = "launch_guard_rug_autopsy.jsonl",
+                     holder_path: str = "launch_guard_holder_watch.jsonl", min_rugs: int = 1,
+                     cache_seconds: float = 60.0) -> set[str]:
+    """trimdump v7's list: wallets with `min_rugs`+ autopsied rugs (never the creator) whose rug RATE - rugs / tokens the
+    wallet held 9-25% of at the +75 s holder look (holder_watch) - is `min_rate` or more. A wallet with rugs but no look
+    on record counts as 100%. Replayed on 726 trimlite entries at +10% / -2% and the 3% cost (2026-10-18, time-aware):
+    1+ rug +$22.07 (420 trades, 21 big losses); rate >= 2% +$30.66 (434, 21); 3% +$32.06 (436, 21); 4% -$9.75 (456, 27).
+    At 2% only 7Ud5vgBF (1 rug in 83 tokens) comes back. Recomputed at most once a `cache_seconds`."""
+    now = time.time()
+    key = f"{min_rate}:{min_rugs}:{autopsy_path}:{holder_path}"
+    hit = _RATE_CACHE.get(key)
+    if hit and now - hit[0] < cache_seconds:
+        return hit[1]
+    rugs: dict[str, int] = {}
+    try:
+        with open(autopsy_path) as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("seller") and not row.get("seller_is_creator"):
+                    rugs[row["seller"]] = rugs.get(row["seller"], 0) + 1
+    except OSError:
+        return set()
+    held: dict[str, set[str]] = {}
+    try:
+        with open(holder_path) as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if float(row.get("target_s") or 0) != 75.0:
+                    continue
+                for wallet, share in row.get("top_wallets") or []:
+                    if wallet in rugs and 9.0 <= float(share) <= 25.0:
+                        held.setdefault(wallet, set()).add(row.get("mint"))
+    except OSError:
+        pass
+    out = {w for w, n in rugs.items() if n >= min_rugs and n / max(len(held.get(w, ())), 1) >= min_rate}
+    _RATE_CACHE[key] = (now, out)
+    return out
+
+
 def listed_wallet_take(late_look: dict[str, Any] | None, listed: set[str], *, small: float = 5.0, low: float = 3.0,
                        min_hold_pct: float = 10.0) -> tuple[float, str | None]:
     """(take %, the wallet that triggered it) for grad-trimlow-v1. A token where a listed repeat-rug wallet holds at
@@ -1660,7 +1708,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                                       or repeat_rugger_reason(
                                           (newest_holder_look(holders, m, at, time.time(), delay) if holders is not None
                                            else None) or holder_watch_look(m, at, time.time()),
-                                          repeat_rug_wallets(min_rugs=int(_env_float("GRAD_TRIMDUMP_MIN_RUGS", 3)))
+                                          (rug_rate_wallets(_env_float("GRAD_TRIMDUMP_MIN_RUG_RATE", 0.0))
+                                           if _env_float("GRAD_TRIMDUMP_MIN_RUG_RATE", 0.0) > 0 else
+                                           repeat_rug_wallets(min_rugs=int(_env_float("GRAD_TRIMDUMP_MIN_RUGS", 3))))
                                           - big_take_wallets(),
                                           min_hold_pct=_env_float("GRAD_TRIMDUMP_MIN_HOLD_PCT", 10.0),
                                           waited_out=time.time() - at >= delay + 8.0)
