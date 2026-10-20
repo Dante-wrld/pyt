@@ -1140,3 +1140,25 @@ def test_pool_first_and_now_reads_the_recorder(tmp_path):
     assert pool_first_and_now("M", g, g + 40, db_path=db) == (2.0, 236.0, 2.2)
     assert pool_first_and_now("M", g, g + 100, db_path=db) is None                       # newest reading too old
     assert pool_first_and_now("X", g, g + 40, db_path=db) is None
+
+
+def test_pool_recorder_liquidity_keeps_a_paper_exit_from_booking_100_percent_impact(tmp_path):
+    import sqlite3
+    import time
+
+    from solana_launch_guard.copy_lowliq_shadow import impact_pct
+    from solana_launch_guard.grad_take_shadow import pool_recorder_liquidity
+
+    db = tmp_path / "t.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
+    now = time.time()
+    con.execute("INSERT INTO pool_ticks VALUES (?,?,?,?,?,?)", (now - 3, "M", 1, 1.0, 240.0, 2.0))
+    con.commit(); con.close()
+    pool = pool_recorder_liquidity("M", now, db_path=db, reference=lambda _t: 117.5)
+    assert abs(pool["liquidity_usd"] - 2 * 240.0 * 117.5) < 1e-6                         # about $56k
+    assert impact_pct(10.0, pool["liquidity_usd"]) < 0.1                                 # a $10 order barely moves it
+    assert impact_pct(10.0, 0.0) == 100.0                                                # the bug: zero size = 100% impact
+    assert pool_recorder_liquidity("X", now, db_path=db, reference=lambda _t: 117.5) is None
+    assert pool_recorder_liquidity("M", now + 60, db_path=db, reference=lambda _t: 117.5) is None   # reading too old
+    assert pool_recorder_liquidity("M", now, db_path=db, reference=lambda _t: None) is None

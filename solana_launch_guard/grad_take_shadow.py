@@ -1072,6 +1072,28 @@ def pool_first_and_now(mint: str, graduated_at: float, now: float, *, db_path: s
     return float(first[0]), float(first[1] or 0), float(last[1])
 
 
+def pool_recorder_liquidity(mint: str, now: float, *, db_path: str | Path | None = None, max_age: float = 20.0,
+                            reference: Callable[[float], float | None] | None = None) -> dict[str, Any] | None:
+    """A pool size for a token DexScreener has not priced yet (grad-trimwallet-v1 buys at +40 s): twice the SOL in the pool
+    (the pool recorder's newest reserve) at Jupiter's USD per SOL, as {"liquidity_usd": ...}. None when either is missing.
+    Without a real size the paper book's exit impact is 100% (impact_pct of a zero-size pool), which booked a +4% win as a
+    -99% loss on 2026-10-20."""
+    try:
+        con = sqlite3.connect(f"file:{db_path or POOL_TICKS_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            row = con.execute("SELECT at, quote_reserve FROM pool_ticks WHERE mint=? AND at<=? ORDER BY at DESC LIMIT 1",
+                              (mint, now)).fetchone()
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error):
+        return None
+    sol_usd = (reference or usd_per_sol_reference)(now)
+    if not row or not row[1] or not sol_usd or now - float(row[0]) > max_age:
+        return None
+    return {"liquidity_usd": 2.0 * float(row[1]) * float(sol_usd), "symbol": None, "pair_address": None,
+            "pair_created_at_ms": None}
+
+
 def wallet_exit_plan(look_wallets: list | None, rug_times: dict[str, list[float]],
                      pull_gains: dict[str, list[tuple[float, float]]], now: float, first_price: float, now_price: float, *,
                      fraction: float = 0.8, min_prior: int = 3, min_room: float = 3.5, min_hold_pct: float = 10.0,
@@ -1719,8 +1741,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                      if args.variant in ("trimdump", "trimquiet", "trimboth", "trim6") else None)
     if args.variant == "trimbigpool":
         min_liquidity = _env_float("GRAD_TRIMBIGPOOL_MIN_POOL_USD", 100000.0)
-    if args.variant == "trimwallet":     # DexScreener often has no pool size yet at +40 s: the pool recorder's SOL is used
-        min_liquidity = 0.0
+    pool_lookup = _dexscreener_pool
+    if args.variant == "trimwallet":     # DexScreener often has no pool size yet at +40 s: fall back to the recorder's SOL
+        pool_lookup = lambda m: _dexscreener_pool(m) or pool_recorder_liquidity(m, time.time())
     max_grad_age = _env_float("GRAD_TAKE_MAX_GRADUATION_AGE_SECONDS", 60.0)
     min_creator_sol = _env_float("GRAD_TAKE_MIN_CREATOR_BUY_SOL", 10.0)
     max_launches = int(_env_float("GRAD_TAKE_MAX_CREATOR_LAUNCHES", 1))
@@ -1849,7 +1872,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                     fits.add(mint, at)
                 final = now - at >= delay + window - args.interval
                 outcome, detail = try_entry(
-                    book, mint, at, index=index, prices=prices, liquidity_of=_dexscreener_pool,
+                    book, mint, at, index=index, prices=prices, liquidity_of=pool_lookup,
                     skip_log=skip_log if args.variant != "trimbigpool" else None, now=now, order_usd=order_usd,
                     max_open=max_open, max_liquidity_usd=max_liquidity,
                     min_liquidity_usd=min_liquidity, max_graduation_age_s=max_grad_age,
