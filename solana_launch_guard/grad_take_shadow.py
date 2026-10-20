@@ -603,7 +603,9 @@ def close_due_positions(book: CapitalBook, prices: dict[str, float], policy: Sha
         if review["state"] in {"EXIT", "EMERGENCY_EXIT"}:
             liquidity = float(held.get("entry_liquidity_usd") or 0)
             review["entry_liquidity_usd"] = liquidity or None   # the exit log's pool at entry
-            slippage = impact_pct(order_usd, liquidity) + cost_pct
+            # an unknown pool size (0) is no impact estimate, not 100%: impact_pct(order, 0) is 100, which booked a +4%
+            # win as -99% on 2026-10-20 (the cost_pct round trip still applies)
+            slippage = (impact_pct(order_usd, liquidity) if liquidity > 0 else 0.0) + cost_pct
             review["fill"] = book.close_shadow_position(
                 agent_id, mint, fraction=1.0, stage="EXIT",
                 slippage_pct=min(slippage, 99.0))
@@ -915,6 +917,17 @@ def creator_stack_reason(late_look: dict[str, Any] | None, min_stack_pct: float)
     return None
 
 
+MIN_PULL_SOL = 20.0       # an autopsy 'seller' that took less than this was a bystander, not the pull (7 of 133 by 2026-10-20)
+
+
+def is_real_pull(row: dict[str, Any]) -> bool:
+    """An autopsy row whose named seller really pulled: not the creator, not marked invalid, and took MIN_PULL_SOL+ SOL
+    (or 20%+ of the pool). Rows naming a wallet that sold 0.1-3 SOL put bystanders on the rug lists."""
+    if not row.get("seller") or row.get("seller_is_creator") or row.get("invalid"):
+        return False
+    return float(row.get("sol_taken") or 0) >= MIN_PULL_SOL or float(row.get("share_of_pool_sol_pct") or 0) >= 20.0
+
+
 def repeat_rug_wallets(path: str = "launch_guard_rug_autopsy.jsonl", min_rugs: int = 3,
                        before: float | None = None) -> set[str]:
     """The wallets that sold in at least `min_rugs` autopsied rugs (never the creator). With `before`, only rugs that
@@ -928,7 +941,7 @@ def repeat_rug_wallets(path: str = "launch_guard_rug_autopsy.jsonl", min_rugs: i
                 except ValueError:
                     continue
                 seller = row.get("seller")
-                if not seller or row.get("seller_is_creator"):
+                if not is_real_pull(row):
                     continue
                 if before is not None and float(row.get("closed_at") or 0) >= before:
                     continue
@@ -962,7 +975,7 @@ def rug_rate_wallets(min_rate: float, *, autopsy_path: str = "launch_guard_rug_a
                     row = json.loads(line)
                 except ValueError:
                     continue
-                if row.get("seller") and not row.get("seller_is_creator"):
+                if is_real_pull(row):
                     rugs[row["seller"]] = rugs.get(row["seller"], 0) + 1
     except OSError:
         return set()
@@ -997,9 +1010,6 @@ def wallet_pull_gains(*, autopsy_path: str = "launch_guard_rug_autopsy.jsonl",
     FIRST price (where the opener bought) when the wallet pulled: grad-trimwallet-v1 sells below that. Normal pools only
     (under `max_pool_sol` at the pull) for the gains; every non-creator seller counts for the rug times. Cached."""
     now = time.time()
-    hit = _PULL_CACHE.get("v")
-    if hit and now - hit[0] < cache_seconds:
-        return hit[1], hit[2]
     rows = []
     try:
         with open(autopsy_path) as handle:
@@ -1008,10 +1018,16 @@ def wallet_pull_gains(*, autopsy_path: str = "launch_guard_rug_autopsy.jsonl",
                     row = json.loads(line)
                 except ValueError:
                     continue
-                if row.get("seller") and not row.get("seller_is_creator"):
+                if is_real_pull(row):
                     rows.append(row)
     except OSError:
         return {}, {}
+    times: dict[str, list[float]] = {}
+    for row in rows:                          # rug times are read fresh every call: a new rug counts at once
+        times.setdefault(row["seller"], []).append(float(row["closed_at"]))
+    hit = _PULL_CACHE.get("v")
+    if hit and now - hit[0] < cache_seconds:  # the gains need pool lookups, so they are cached
+        return times, hit[2]
     wanted = {r["mint"] for r in rows}
     graduated: dict[str, float] = {}
     try:
@@ -1026,7 +1042,6 @@ def wallet_pull_gains(*, autopsy_path: str = "launch_guard_rug_autopsy.jsonl",
                         graduated[g["mint"]] = float(g["at"])
     except OSError:
         pass
-    times: dict[str, list[float]] = {}
     gains: dict[str, list[tuple[float, float]]] = {}
     try:
         con = sqlite3.connect(f"file:{db_path or POOL_TICKS_DB}?mode=ro", uri=True, timeout=10)
@@ -1034,7 +1049,6 @@ def wallet_pull_gains(*, autopsy_path: str = "launch_guard_rug_autopsy.jsonl",
         con = None
     for row in rows:
         seller, closed = row["seller"], float(row["closed_at"])
-        times.setdefault(seller, []).append(closed)
         g = graduated.get(row["mint"])
         if (con is None or g is None or row.get("seconds_from_exit") is None
                 or float(row.get("pool_sol_before") or 0) > max_pool_sol):
@@ -1111,16 +1125,20 @@ def wallet_exit_plan(look_wallets: list | None, rug_times: dict[str, list[float]
     listed = [w for _, w in holders if any(t < now - 1 for t in rug_times.get(w, []))]
     if not listed:
         return None, None, "no repeat-rug wallet holds 10%+ at the holder look"
-    wallet = listed[0]
-    prior = sorted(g for t, g in pull_gains.get(wallet, []) if t < now - known_after)
-    if len(prior) < min_prior:
-        return None, wallet, f"{wallet[:8]} has {len(prior)} earlier pulls with prices (needs {min_prior})"
-    level = 1 + fraction * statistics.median(prior) / 100
+    # every listed holder could pull: plan around the one that usually pulls lowest, and skip if any has too little history
+    plans = []
+    for w in listed:
+        prior = sorted(g for t, g in pull_gains.get(w, []) if t < now - known_after)
+        if len(prior) < min_prior:
+            return None, w, f"{w[:8]} has {len(prior)} earlier pulls with prices (needs {min_prior})"
+        plans.append((statistics.median(prior), w))
+    usual, wallet = min(plans)
+    level = 1 + fraction * usual / 100
     room = (level / (now_price / first_price) - 1) * 100
     if room < min_room:
-        return None, wallet, (f"{wallet[:8]} usually pulls at +{statistics.median(prior):.1f}%; only {room:+.1f}% left above "
+        return None, wallet, (f"{wallet[:8]} usually pulls at +{usual:.1f}%; only {room:+.1f}% left above "
                               f"our entry (needs {min_room:g}%)")
-    return room, wallet, f"{wallet[:8]} usually pulls at +{statistics.median(prior):.1f}% over the first price: take +{room:.1f}%"
+    return room, wallet, f"{wallet[:8]} usually pulls at +{usual:.1f}% over the first price: take +{room:.1f}%"
 
 
 def listed_wallet_take(late_look: dict[str, Any] | None, listed: set[str], *, small: float = 5.0, low: float = 3.0,
@@ -1986,6 +2004,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                     if args.variant == "trimwallet" and mint in wallet_plans:
                         take, wallet, why = wallet_plans.pop(mint)
                         take_map[mint] = round(take, 2)
+                        held_now = set((book.load() or {}).get("agents", {}).get(agent_id, {}).get("positions", {}))
+                        for old in [m for m in take_map if m not in held_now and m != mint]:
+                            del take_map[old]           # only open positions need a take
                         save_take_map(take_map_path, take_map)
                         now_snap = {**now_snap, "take_pct": round(take, 2), "rug_wallet": wallet}
                         LOGGER.info("%s take for %s: %s", tag, mint[:8], why)

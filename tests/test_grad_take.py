@@ -850,9 +850,9 @@ def _autopsy_file(tmp_path, rows):
 def test_repeat_rug_wallets_counts_only_earlier_rugs_and_never_the_creator(tmp_path):
     from solana_launch_guard.grad_take_shadow import repeat_rug_wallets
 
-    rows = ([{"seller": "A", "closed_at": 100.0 + i} for i in range(3)]
-            + [{"seller": "B", "closed_at": 100.0}, {"seller": "B", "closed_at": 101.0}]
-            + [{"seller": "C", "closed_at": 100.0 + i, "seller_is_creator": True} for i in range(4)]
+    rows = ([{"seller": "A", "closed_at": 100.0 + i, "sol_taken": 150.0} for i in range(3)]
+            + [{"seller": "B", "closed_at": 100.0, "sol_taken": 150.0}, {"seller": "B", "closed_at": 101.0, "sol_taken": 150.0}]
+            + [{"seller": "C", "closed_at": 100.0 + i, "seller_is_creator": True, "sol_taken": 150.0} for i in range(4)]
             + [{"error": "no pool"}, {"seller": None, "closed_at": 5.0}])
     path = _autopsy_file(tmp_path, rows)
     assert repeat_rug_wallets(path, 3) == {"A"}                       # B has two rugs, the creator never counts
@@ -1068,8 +1068,8 @@ def test_rug_rate_wallets_lists_only_wallets_with_a_high_rug_rate(tmp_path):
 
     aut, hw = tmp_path / "a.jsonl", tmp_path / "h.jsonl"
     aut.write_text("\n".join(json.dumps(r) for r in [
-        {"seller": "CLEANISH"}, {"seller": "BAD"}, {"seller": "BAD"}, {"seller": "NOLOOK"},
-        {"seller": "CREATOR", "seller_is_creator": True}]) + "\n")
+        {"seller": "CLEANISH", "sol_taken": 150.0}, {"seller": "BAD", "sol_taken": 150.0}, {"seller": "BAD", "sol_taken": 150.0},
+        {"seller": "NOLOOK", "sol_taken": 150.0}, {"seller": "CREATOR", "seller_is_creator": True, "sol_taken": 150.0}]) + "\n")
     looks = [{"mint": f"M{i}", "target_s": 75.0, "top_wallets": [["CLEANISH", 13.5]]} for i in range(80)]
     looks += [{"mint": f"B{i}", "target_s": 75.0, "top_wallets": [["BAD", 13.4]]} for i in range(10)]
     looks += [{"mint": "X", "target_s": 60.0, "top_wallets": [["BAD", 13.4]]}]            # only the +75 s look counts
@@ -1162,3 +1162,31 @@ def test_pool_recorder_liquidity_keeps_a_paper_exit_from_booking_100_percent_imp
     assert pool_recorder_liquidity("X", now, db_path=db, reference=lambda _t: 117.5) is None
     assert pool_recorder_liquidity("M", now + 60, db_path=db, reference=lambda _t: 117.5) is None   # reading too old
     assert pool_recorder_liquidity("M", now, db_path=db, reference=lambda _t: None) is None
+
+
+def test_only_real_pulls_put_a_wallet_on_the_rug_lists(tmp_path):
+    import json
+
+    from solana_launch_guard.grad_take_shadow import is_real_pull, repeat_rug_wallets
+
+    assert is_real_pull({"seller": "A", "sol_taken": 150.0, "share_of_pool_sol_pct": 70.0})
+    assert is_real_pull({"seller": "B", "sol_taken": 121.4, "share_of_pool_sol_pct": 11.2})          # a big-pool pull
+    assert not is_real_pull({"seller": "C", "sol_taken": 0.1, "share_of_pool_sol_pct": 0.1})         # a bystander
+    assert not is_real_pull({"seller": "D", "sol_taken": 150.0, "seller_is_creator": True})
+    assert not is_real_pull({"seller": "E", "sol_taken": 150.0, "invalid": "paper bug"})
+    path = tmp_path / "a.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in [{"seller": "A", "sol_taken": 150.0, "closed_at": 1.0},
+                                                       {"seller": "C", "sol_taken": 0.1, "closed_at": 2.0}]) + "\n")
+    assert repeat_rug_wallets(str(path), min_rugs=1) == {"A"}
+
+
+def test_trimwallet_plans_around_the_listed_holder_that_pulls_lowest():
+    from solana_launch_guard.grad_take_shadow import wallet_exit_plan
+
+    now = 10_000.0
+    times = {"HIGH": [100.0], "LOW": [100.0], "NEW": [100.0]}
+    gains = {"HIGH": [(100.0, 10.0), (200.0, 10.0), (300.0, 10.0)], "LOW": [(100.0, 6.0), (200.0, 6.0), (300.0, 6.0)]}
+    take, wallet, _ = wallet_exit_plan([["HIGH", 13.5], ["LOW", 11.0]], times, gains, now, 1.0, 1.0)
+    assert wallet == "LOW" and abs(take - 4.8) < 1e-9                     # 80% of LOW's +6%, not HIGH's +10%
+    take, wallet, why = wallet_exit_plan([["HIGH", 13.5], ["NEW", 11.0]], times, gains, now, 1.0, 1.0)
+    assert take is None and wallet == "NEW" and "earlier pulls" in why    # a listed holder with no history: skip
