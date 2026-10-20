@@ -29,7 +29,8 @@ from .momentum_take_shadow import _env_float
 
 LOGGER = logging.getLogger("solana_launch_guard.position_holder_watch")
 DEFAULT_OUT = "launch_guard_position_holders.jsonl"
-DEFAULT_BOOKS = ("launch_guard_grad_trimlite_capital.json", "launch_guard_grad_trimorig_capital.json")
+DEFAULT_BOOKS = ("launch_guard_grad_trimlite_capital.json", "launch_guard_grad_trimorig_capital.json",
+                 "launch_guard_grad_trimwallet_capital.json")
 
 
 def held_positions(paths: list[str]) -> dict[str, float]:
@@ -80,7 +81,7 @@ def main() -> None:
     every = _env_float("POSITION_HOLDER_EVERY", 5.0)
     tail_seconds = _env_float("POSITION_HOLDER_TAIL", 40.0)
     out_path = Path(os.getenv("POSITION_HOLDER_PATH", DEFAULT_OUT))
-    books = [os.getenv("POSITION_HOLDER_BOOKS_1", DEFAULT_BOOKS[0]), os.getenv("POSITION_HOLDER_BOOKS_2", DEFAULT_BOOKS[1])]
+    books = [b for b in os.getenv("POSITION_HOLDER_BOOKS", ",".join(DEFAULT_BOOKS)).split(",") if b.strip()]
     grad_path = os.getenv("GRADUATIONS_PATH", "launch_guard_graduations.jsonl")
     index = CreateIndex(days=_env_float("GRAD_TAKE_CREATOR_DAYS", 3.0))
     LOGGER.warning("position holder watch (research only): books %s, every %gs while held and %gs after, %d creates loaded",

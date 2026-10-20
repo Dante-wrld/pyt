@@ -38,7 +38,7 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
   the key: they would use up its limit. `.env` holds a private Helius RPC URL: never print it or paste it.
 * Python: `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`. A foreground `sleep` is blocked in the
   Claude harness; use an until-loop or a background script.
-* `scripts/status_report.py` expects **17 processes** (also sends the phone notification: running it pushes).
+* `scripts/status_report.py` expects **18 processes** (also sends the phone notification: running it pushes).
 
 * Archive: old data moved off the Mac lives on the external USB drive "nyash" at `/Volumes/nyash/pyt_archive/<date>/` (README per folder). 2026-10-18: the full-resolution `launch_guard_pool_ticks.db.pre_thin` (2026-10-09..10-18) and the first curve-recorder test DB. Copy back next to the bot for per-swap autopsies older than 2 days.
 
@@ -52,7 +52,9 @@ Last updated 2026-10-15 ~06:00 local (MST). Full change history: `.away_log.md` 
 
 * `grad-trim6-v1` (2026-10-19 16:16 local): trimdump v7's entry rules (busy/volume screens, rug-rate wallet list, $100k pool cap) with a +6% take and -2% stop; replay on 305 trimlite entries +$20.39 (both halves positive). Forward test only; compare with trimlite with `scripts/book_update.py`.
 
-## What is running (17 processes)
+* `grad-trimwallet-v1` (2026-10-20 00:56 local): trades the tokens the wallet list skips. Buys at +40 s when a repeat-rug wallet with 3+ earlier pulls holds 10%+ (holder_watch's +30 s look), and sells at 80% of that wallet's median gain-at-pull over the pool's first price (`wallet_pull_gains`, `wallet_exit_plan`, `pool_first_and_now`), -2% stop. Retest +$46-54 on ~300 trades but neighbouring settings lose: a fragile forward test. Its tokens are also followed by position_holder_watch.
+
+## What is running (18 processes)
 
 Core: `app`, `agent_cli`, `tracker` (coin_tracker), `fast_prices` (Jupiter every ~5 s, cap 100 mints),
 `pool_ticks` (websocket pool reserves for fitting graduations), `older_tokens`, `graduation_crosscheck`,

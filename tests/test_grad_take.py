@@ -1104,3 +1104,39 @@ def test_a_book_can_set_its_own_order_size(monkeypatch):
     monkeypatch.setenv("GRAD_TRIM6_ORDER_USD", "20")
     assert (_env_float("GRAD_TRIM6_ORDER_USD", 0.0) or _env_float("GRAD_TAKE_ORDER_USD", 10.0)) == 20.0
     assert (_env_float("GRAD_TRIMLITE_ORDER_USD", 0.0) or _env_float("GRAD_TAKE_ORDER_USD", 10.0)) == 10.0
+
+
+def test_trimwallet_plan_sells_below_the_wallets_usual_pull_level():
+    from solana_launch_guard.grad_take_shadow import GRAD_TRIMWALLET_AGENT_ID, VARIANTS, wallet_exit_plan
+
+    assert VARIANTS["trimwallet"][0] == GRAD_TRIMWALLET_AGENT_ID
+    now = 10_000.0
+    times = {"RUG": [100.0, 200.0, 300.0], "NEW": [9_000.0]}
+    gains = {"RUG": [(100.0, 6.0), (200.0, 8.0), (300.0, 10.0)]}
+    look = [["CURVE", 79.4], ["RUG", 13.5]]
+    take, wallet, why = wallet_exit_plan(look, times, gains, now, 1.0, 1.02)       # median 8% -> 80% = 6.4% over first
+    assert wallet == "RUG" and abs(take - ((1.064 / 1.02) - 1) * 100) < 1e-6           # about +4.3% above our entry
+    assert wallet_exit_plan(look, times, gains, now, 1.0, 1.04)[0] is None              # +2.3% room: under the 3.5% needed
+    assert "no repeat-rug wallet" in wallet_exit_plan([["CLEAN", 13.5]], times, gains, now, 1.0, 1.0)[2]
+    assert "earlier pulls" in wallet_exit_plan([["NEW", 13.0]], times, gains, now, 1.0, 1.0)[2]   # no pull history yet
+    late = {"RUG": [(9_800.0, 6.0), (9_850.0, 8.0), (9_900.0, 10.0)]}                  # pulls not known 700 s before now
+    assert wallet_exit_plan(look, times, late, now, 1.0, 1.0)[0] is None
+    assert wallet_exit_plan(look, times, gains, now, 1.0, 1.0, exempt={"RUG"})[0] is None
+
+
+def test_pool_first_and_now_reads_the_recorder(tmp_path):
+    import sqlite3
+    import time
+
+    from solana_launch_guard.grad_take_shadow import pool_first_and_now
+
+    db = tmp_path / "t.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE pool_ticks (at REAL, mint TEXT, slot INTEGER, base_reserve REAL, quote_reserve REAL, price_sol REAL)")
+    g = time.time() - 40
+    con.executemany("INSERT INTO pool_ticks VALUES (?,?,?,?,?,?)",
+                    [(g + 3, "M", 1, 1.0, 236.0, 2.0), (g + 30, "M", 2, 1.0, 240.0, 2.1), (g + 39, "M", 3, 1.0, 241.0, 2.2)])
+    con.commit(); con.close()
+    assert pool_first_and_now("M", g, g + 40, db_path=db) == (2.0, 236.0, 2.2)
+    assert pool_first_and_now("M", g, g + 100, db_path=db) is None                       # newest reading too old
+    assert pool_first_and_now("X", g, g + 40, db_path=db) is None
