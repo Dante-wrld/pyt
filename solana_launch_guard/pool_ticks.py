@@ -404,7 +404,10 @@ def main(argv: list[str] | None = None) -> None:
              os.getenv("GRAD_TRIMBIGPOOL_BOOK_PATH", "launch_guard_grad_trimbigpool_capital.json"),
              os.getenv("GRAD_TRIMORIG_BOOK_PATH", "launch_guard_grad_trimorig_capital.json"),
              os.getenv("GRAD_TRIM6_BOOK_PATH", "launch_guard_grad_trim6_capital.json"),
-             os.getenv("GRAD_TRIMWALLET_BOOK_PATH", "launch_guard_grad_trimwallet_capital.json")]
+             os.getenv("GRAD_TRIMWALLET_BOOK_PATH", "launch_guard_grad_trimwallet_capital.json"),
+             os.getenv("GRAD_FEWHOLDERS_BOOK_PATH", "launch_guard_grad_fewholders_capital.json"),
+             os.getenv("GRAD_FEWLIST_BOOK_PATH", "launch_guard_grad_fewlist_capital.json"),
+             os.getenv("GRAD_FEWWIDE_BOOK_PATH", "launch_guard_grad_fewwide_capital.json")]
     index = CreateIndex(days=_env_float("GRAD_TAKE_CREATOR_DAYS", 3.0))
     LOGGER.warning("pool ticks: %s, fitting graduations from +%gs for %gs plus grad-book holdings, "
                    "loaded %d creates", args.db, start_after, watch_for, index.refresh())

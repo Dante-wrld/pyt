@@ -289,6 +289,34 @@ class GradTrimWalletCapitalBook(CapitalBook):
     )
 
 
+# the "few holders" family (2026-10-20): trimlite's entries, but only tokens with few holders at the buy
+GRAD_FEWHOLDERS_AGENT_ID = "grad-fewholders-v1"
+DEFAULT_GRAD_FEWHOLDERS_BOOK = "launch_guard_grad_fewholders_capital.json"
+GRAD_FEWLIST_AGENT_ID = "grad-fewlist-v1"
+DEFAULT_GRAD_FEWLIST_BOOK = "launch_guard_grad_fewlist_capital.json"
+GRAD_FEWWIDE_AGENT_ID = "grad-fewwide-v1"
+DEFAULT_GRAD_FEWWIDE_BOOK = "launch_guard_grad_fewwide_capital.json"
+FEW_VARIANTS = ("fewholders", "fewlist", "fewwide")
+
+
+class GradFewHoldersCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_FEWHOLDERS_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
+class GradFewListCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_FEWLIST_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
+class GradFewWideCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_FEWWIDE_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 GRAD_RUNNER_AGENT_ID = "grad-runner-v1"
 DEFAULT_GRAD_RUNNER_BOOK = "launch_guard_grad_runner_capital.json"
 
@@ -326,8 +354,12 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "trim6": (GRAD_TRIM6_AGENT_ID, GradTrim6CapitalBook, "GRAD_TRIM6_BOOK_PATH", DEFAULT_GRAD_TRIM6_BOOK),
     "trimwallet": (GRAD_TRIMWALLET_AGENT_ID, GradTrimWalletCapitalBook, "GRAD_TRIMWALLET_BOOK_PATH",
                    DEFAULT_GRAD_TRIMWALLET_BOOK),
+    "fewholders": (GRAD_FEWHOLDERS_AGENT_ID, GradFewHoldersCapitalBook, "GRAD_FEWHOLDERS_BOOK_PATH",
+                   DEFAULT_GRAD_FEWHOLDERS_BOOK),
+    "fewlist": (GRAD_FEWLIST_AGENT_ID, GradFewListCapitalBook, "GRAD_FEWLIST_BOOK_PATH", DEFAULT_GRAD_FEWLIST_BOOK),
+    "fewwide": (GRAD_FEWWIDE_AGENT_ID, GradFewWideCapitalBook, "GRAD_FEWWIDE_BOOK_PATH", DEFAULT_GRAD_FEWWIDE_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6", "trimwallet")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6", "trimwallet") + FEW_VARIANTS   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -1215,6 +1247,30 @@ def pool_inflow_sol(mint: str, graduated_at: float, now: float, *, db_path: str 
     return float(last[0]) - float(first[0])
 
 
+def holder_count_reason(snapshot: dict[str, Any] | None, max_holders: float, *, inflow_sol: float | None = None,
+                        max_unknown_inflow_sol: float | None = None) -> str | None:
+    """The "few holders" screen (grad-fewholders-v1 and its two siblings): buy only when Jupiter counts at most
+    `max_holders` holders at the buy. Replayed on 742 trimlite entries (10-13 to 10-20, 3% cost, +8% / -2%): the 238 with
+    250 or fewer made +$43.73 with 5 big losses (2.1%), positive on 7 of 8 days and in both halves (+$19.8 / +$24.0),
+    against -$90.97 and 27 (3.6%) for all 742; at a 4% cost still +$19.93. Rug tokens carry a holder spike (median 1,170
+    holders at the buy against 446), the bot crowd that baits buyers before the opener dumps. 160-300 all worked; 400+
+    failed in the later half. Without a count the book waits for one ("wait: "), unless `max_unknown_inflow_sol` is set
+    (grad-fewwide-v1): then it buys when outside buyers have added at most that much SOL to the pool."""
+    count = (snapshot or {}).get("holder_count")
+    if count is None:
+        if max_unknown_inflow_sol is None:
+            return "wait: no Jupiter holder count yet"
+        if inflow_sol is None:
+            return "no holder count and no pool inflow reading"
+        if inflow_sol > max_unknown_inflow_sol:
+            return (f"no holder count and {inflow_sol:.1f} SOL of buyer money in the pool "
+                    f"(limit {max_unknown_inflow_sol:g} without a count)")
+        return None
+    if count > max_holders:
+        return f"{count:g} holders at the buy (limit {max_holders:g}): the rug tokens' holder spike"
+    return None
+
+
 def inflow_reason(inflow_sol: float | None, max_sol: float) -> str | None:
     """grad-trimquiet v4 / grad-trimboth-v1 screen: skip a token when outside buyers already added more than `max_sol`
     SOL to the pool before the buy. The rugs are a two-wallet pattern (one wallet buys the whole curve for 85 SOL, an
@@ -1672,14 +1728,15 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6")
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6") or args.variant in FEW_VARIANTS
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL", "trimcreator": "GRAD-TRIMCREATOR",
            "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP", "trimbigwallet": "GRAD-TRIMBIGWALLET", "trimquiet": "GRAD-TRIMQUIET",
            "trimboth": "GRAD-TRIMBOTH", "trimbigpool": "GRAD-TRIMBIGPOOL", "trimorig": "GRAD-TRIMORIG", "trim6": "GRAD-TRIM6",
-           "trimwallet": "GRAD-TRIMWALLET"}.get(args.variant, "GRAD-TAKE")
+           "trimwallet": "GRAD-TRIMWALLET", "fewholders": "GRAD-FEWHOLDERS", "fewlist": "GRAD-FEWLIST",
+           "fewwide": "GRAD-FEWWIDE"}.get(args.variant, "GRAD-TAKE")
     policy = variant_exit_policy(args.variant, grad_runner_policy() if args.variant == "runner" else grad_take_policy())
     pool_exit = args.variant == "latepool"
     pool_reference = _env_float("GRAD_LATE_POOL_REFERENCE", 1.0) > 0    # +30 s screen from the pool feed first
@@ -1812,6 +1869,35 @@ def main(argv: Sequence[str] | None = None) -> None:
             buy_snaps[mint] = snap
         return buy_snaps[mint]
 
+    snap_tries: dict[str, float] = {}
+
+    def few_gate(mint: str, graduated_at: float) -> str | None:
+        """grad-few* books: trimlite's screens, then (fewlist) trim6's rug-rate wallet list, then the holder count."""
+        now_ = time.time()
+        reason = trim_reason(
+            pool_activity(mint, graduated_at), max_buys=_env_float("GRAD_TRIM_MAX_BUYS", 21),
+            max_sells=_env_float("GRAD_TRIM_MAX_SELLS", 6),
+            min_volume_ratio=_env_float("GRAD_TRIM_MIN_VOLUME_RATIO", 0.75), snapshot=None, require_snapshot=False)
+        if reason:
+            return reason
+        if args.variant == "fewlist":
+            reason = repeat_rugger_reason(
+                (newest_holder_look(holders, mint, graduated_at, now_, delay) if holders is not None else None)
+                or holder_watch_look(mint, graduated_at, now_),
+                rug_rate_wallets(_env_float("GRAD_FEWLIST_MIN_RUG_RATE", 0.02)) - big_take_wallets(),
+                min_hold_pct=_env_float("GRAD_TRIMDUMP_MIN_HOLD_PCT", 10.0), waited_out=now_ - graduated_at >= delay + 8.0)
+            if reason:
+                return reason
+        snap = buy_snaps.get(mint)
+        if snap is None and now_ - snap_tries.get(mint, 0.0) >= 3.0:    # Jupiter answers 429 when asked too often
+            snap_tries[mint] = now_
+            snap = snapshot_at_buy(mint) or None
+        wide = args.variant == "fewwide" and (snap or {}).get("holder_count") is None
+        return holder_count_reason(
+            snap, _env_float("GRAD_FEW_MAX_HOLDERS", 250.0),
+            inflow_sol=pool_inflow_sol(mint, graduated_at, now_) if wide else None,
+            max_unknown_inflow_sol=_env_float("GRAD_FEWWIDE_MAX_UNKNOWN_INFLOW_SOL", 7.0) if wide else None)
+
     while True:
         try:
             now = time.time()
@@ -1863,7 +1949,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                             index.info(mint_), at_, max_graduation_age_s=max_grad_age, min_creator_sol=min_creator_sol,
                             max_creator_launches=max_launches) is None:
                         holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@late")
-                        if args.variant in ("trimcreator", "trimdump", "trimquiet", "trimboth", "trimbigpool", "trim6") and now - at_ >= delay - 3:
+                        if args.variant in ("trimcreator", "trimdump", "trimquiet", "trimboth", "trimbigpool", "trim6",
+                                            "fewlist") and now - at_ >= delay - 3:
                             # trimcreator's screen also looks again just before the buy (a creator can sell in
                             # the ~10 s between the late look and the buy)
                             holders.request(mint_, (index.info(mint_) or {}).get("creator"), key=mint_ + "@buy")
@@ -1943,7 +2030,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                                                         _env_float("GRAD_MAX_POOL_INFLOW_SOL", 12.0))
                                           if args.variant in ("trimquiet", "trimboth") else None)))
                                   if args.variant in ("trimdump", "trimquiet", "trimboth", "trimbigpool", "trim6") else
-                                  (lambda m, at=at: trimwallet_gate(m, at)) if args.variant == "trimwallet" else None),
+                                  (lambda m, at=at: trimwallet_gate(m, at)) if args.variant == "trimwallet" else
+                                  (lambda m, at=at: few_gate(m, at)) if args.variant in FEW_VARIANTS else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
                                   else "in the 12 s before the buy"),

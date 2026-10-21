@@ -1190,3 +1190,27 @@ def test_trimwallet_plans_around_the_listed_holder_that_pulls_lowest():
     assert wallet == "LOW" and abs(take - 4.8) < 1e-9                     # 80% of LOW's +6%, not HIGH's +10%
     take, wallet, why = wallet_exit_plan([["HIGH", 13.5], ["NEW", 11.0]], times, gains, now, 1.0, 1.0)
     assert take is None and wallet == "NEW" and "earlier pulls" in why    # a listed holder with no history: skip
+
+
+def test_few_holder_books_are_registered_and_unlimited():
+    from solana_launch_guard.grad_take_shadow import FEW_VARIANTS, UNLIMITED_VARIANTS, VARIANTS
+    for variant in FEW_VARIANTS:
+        assert variant in VARIANTS and variant in UNLIMITED_VARIANTS
+    assert len({VARIANTS[v][0] for v in FEW_VARIANTS}) == 3 and len({VARIANTS[v][3] for v in FEW_VARIANTS}) == 3
+
+
+def test_holder_count_reason_buys_few_holders_and_waits_for_a_count():
+    from solana_launch_guard.grad_take_shadow import holder_count_reason
+    assert holder_count_reason({"holder_count": 250}, 250) is None
+    assert "1170 holders" in holder_count_reason({"holder_count": 1170}, 250)
+    assert holder_count_reason({}, 250).startswith("wait: ")
+    assert holder_count_reason(None, 250).startswith("wait: ")
+
+
+def test_holder_count_reason_without_a_count_uses_the_inflow_limit_when_set():
+    from solana_launch_guard.grad_take_shadow import holder_count_reason
+    assert holder_count_reason({}, 250, inflow_sol=6.5, max_unknown_inflow_sol=7.0) is None
+    assert "8.0 SOL" in holder_count_reason({}, 250, inflow_sol=8.0, max_unknown_inflow_sol=7.0)
+    assert "no pool inflow" in holder_count_reason({}, 250, inflow_sol=None, max_unknown_inflow_sol=7.0)
+    # a known count still decides, whatever the inflow
+    assert "900 holders" in holder_count_reason({"holder_count": 900}, 250, inflow_sol=1.0, max_unknown_inflow_sol=7.0)

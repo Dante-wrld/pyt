@@ -119,5 +119,17 @@
   "grad-trimwallet-v1": {
     "since": "2026-10-20T18:26:00",
     "label": "v3 2026-10-20 11:26 local: minimum room to the sell target 5.5% (GRAD_TRIMWALLET_MIN_ROOM_PCT, was 3.5%): after 4 rugs in 18 trades, a replay of 317 fitting graduations showed rugs had a median 4.5% room vs 5.6% for wins; skipping under 5.5% kept +$40.29 vs +$4.60 (halves +35.8 / +4.5), fitted on the same data so judge on the next ~50 trades; before: (2026-10-20 review fixes: bystander sellers dropped from the rug lists, the plan uses the listed holder that pulls lowest and skips if any listed holder lacks history, rug times read fresh; retest after the fixes 323 trades, 98% hit, 4 big losses, +$54.10) v2 2026-10-20 01:04 local: FIX - the paper exit booked a +4% win as -99% because the pool size was 0 (impact 100%); the pool size now comes from the pool recorder's SOL (2 x SOL x Jupiter USD/SOL) when DexScreener has none; first trade discarded (ledger backed up in .book_backups), its false autopsy record marked invalid; before: v1 new 2026-10-20 00:56 local: buys at +40 s (after the +30 s holder look) ONLY tokens where a repeat-rug wallet with 3+ earlier pulls holds 10%+, and sells at 80% of that wallet's median pull level over the pool's first price (needs 3.5%+ room above our entry), -2% stop, 10 min, 3% cost, $10; normal pools only (under 400 SOL at the start). Retest on every fitting graduation, nothing after +40 s used: 298-322 trades, 98% hit, 4 big losses, +$46 to +$54 at $10, both halves positive; +35 s or 100% of the median lost money - fragile, forward test"
+  },
+  "grad-fewholders-v1": {
+    "since": "2026-10-21T04:39:50",
+    "label": "v1 new 2026-10-20 21:40 local: trimlite's entry screens + buy only when Jupiter counts <=250 holders at the buy (GRAD_FEW_MAX_HOLDERS; waits for a count, skips without one), +8% / -2%, 10 min, 3% cost, $10. Replay 742 trimlite entries 10-13..10-20: +$43.73 on 238, 5 rugs (2.1%), both halves positive (+$19.8 / +$24.0), 7 of 8 days positive; trimlite -$90.97 / 27 rugs and trim6 +$20.71 / 12 rugs in the same replay"
+  },
+  "grad-fewlist-v1": {
+    "since": "2026-10-21T04:39:50",
+    "label": "v1 new 2026-10-20 21:40 local: fewholders + trim6's 2% rug-rate wallet list (GRAD_FEWLIST_MIN_RUG_RATE). Replay: +$38.54 on 157, 1 rug (halves +$15.1 / +$23.5)"
+  },
+  "grad-fewwide-v1": {
+    "since": "2026-10-21T04:39:50",
+    "label": "v1 new 2026-10-20 21:40 local: fewholders, and when no holder count arrives, buys if outside buyers added <=7 SOL to the pool (GRAD_FEWWIDE_MAX_UNKNOWN_INFLOW_SOL). Replay: +$37.55 on 337 (trim6's trade count), 10 rugs (halves +$7.4 / +$30.1)"
   }
 }
