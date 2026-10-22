@@ -60,7 +60,7 @@ alerts, topups = [], []
 
 procs = int(subprocess.run("pgrep -f '[s]olana_launch_guard|[c]oin_tracker.py' | wc -l",
                            shell=True, capture_output=True, text=True).stdout.strip() or 0)
-EXPECTED_PROCS = 21      # keep in step with HANDOFF.md "What is running"
+EXPECTED_PROCS = 18      # keep in step with HANDOFF.md "What is running"
 if procs != EXPECTED_PROCS:
     alerts.append(f"{procs}/{EXPECTED_PROCS} processes running")
 tb = []

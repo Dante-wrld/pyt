@@ -122,14 +122,14 @@
   },
   "grad-fewholders-v1": {
     "since": "2026-10-21T04:39:50",
-    "label": "v1 new 2026-10-20 21:40 local: trimlite's entry screens + buy only when Jupiter counts <=250 holders at the buy (GRAD_FEW_MAX_HOLDERS; waits for a count, skips without one), +8% / -2%, 10 min, 3% cost, $10. Replay 742 trimlite entries 10-13..10-20: +$43.73 on 238, 5 rugs (2.1%), both halves positive (+$19.8 / +$24.0), 7 of 8 days positive; trimlite -$90.97 / 27 rugs and trim6 +$20.71 / 12 rugs in the same replay"
+    "label": "RETIRED 2026-10-21 18:40 local (my call as the builder: -$14.88 on 84 trades, 6 rugs = 7%, vs the replay's 2.1%; the holder-count screen did not hold forward; ledger backed up in .book_backups/*20261021_retire*); before: v1 new 2026-10-20 21:40 local: trimlite's entry screens + buy only when Jupiter counts <=250 holders at the buy (GRAD_FEW_MAX_HOLDERS; waits for a count, skips without one), +8% / -2%, 10 min, 3% cost, $10. Replay 742 trimlite entries 10-13..10-20: +$43.73 on 238, 5 rugs (2.1%), both halves positive (+$19.8 / +$24.0), 7 of 8 days positive; trimlite -$90.97 / 27 rugs and trim6 +$20.71 / 12 rugs in the same replay"
   },
   "grad-fewlist-v1": {
     "since": "2026-10-21T04:39:50",
-    "label": "v1 new 2026-10-20 21:40 local: fewholders + trim6's 2% rug-rate wallet list (GRAD_FEWLIST_MIN_RUG_RATE). Replay: +$38.54 on 157, 1 rug (halves +$15.1 / +$23.5)"
+    "label": "RETIRED 2026-10-21 18:40 local (-$13.86 on 34 trades, 3 rugs; same failed holder-count screen plus the rug-rate list; ledger backed up in .book_backups/*20261021_retire*); before: v1 new 2026-10-20 21:40 local: fewholders + trim6's 2% rug-rate wallet list (GRAD_FEWLIST_MIN_RUG_RATE). Replay: +$38.54 on 157, 1 rug (halves +$15.1 / +$23.5)"
   },
   "grad-fewwide-v1": {
     "since": "2026-10-21T04:39:50",
-    "label": "v1 new 2026-10-20 21:40 local: fewholders, and when no holder count arrives, buys if outside buyers added <=7 SOL to the pool (GRAD_FEWWIDE_MAX_UNKNOWN_INFLOW_SOL). Replay: +$37.55 on 337 (trim6's trade count), 10 rugs (halves +$7.4 / +$30.1)"
+    "label": "RETIRED 2026-10-21 18:40 local (-$7.96 on 89 trades, 6 rugs; -$0.09 a trade, no better than trimlite per trade; ledger backed up in .book_backups/*20261021_retire*); before: v1 new 2026-10-20 21:40 local: fewholders, and when no holder count arrives, buys if outside buyers added <=7 SOL to the pool (GRAD_FEWWIDE_MAX_UNKNOWN_INFLOW_SOL). Replay: +$37.55 on 337 (trim6's trade count), 10 rugs (halves +$7.4 / +$30.1)"
   }
 }
