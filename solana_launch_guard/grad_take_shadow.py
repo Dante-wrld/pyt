@@ -1279,6 +1279,21 @@ def holder_count_reason(snapshot: dict[str, Any] | None, max_holders: float, *, 
     return None
 
 
+def dumped_pool_reason(pool: tuple[float, float, float] | None, min_ratio: float) -> str | None:
+    """Skip a token whose pool price is already far below its first price at the buy: the opener has dumped and
+    Jupiter's price has not caught up (the bot buys a corpse at the stale price). `pool` is `pool_first_and_now`'s
+    (first price, SOL then, price now). Seven of trimlite's 39 rugs were pulled before our fill (-$56): the recorder
+    showed the pool price at 0.10-0.22 of its first price (SOL 237 -> 70-98) 0.2-4 s before the buy on five of them.
+    On trimlite's 694 fills since the real-cost version, a 0.5 cut-off skips 3 trades, all rugs (-$25.98), and no winner.
+    min_ratio <= 0 is off; no pool reading is no reason to skip."""
+    if min_ratio <= 0 or not pool or not pool[0]:
+        return None
+    ratio = pool[2] / pool[0]
+    if ratio < min_ratio:
+        return f"pool price is {ratio:.2f}x its first price: already dumped"
+    return None
+
+
 def inflow_reason(inflow_sol: float | None, max_sol: float) -> str | None:
     """grad-trimquiet v4 / grad-trimboth-v1 screen: skip a token when outside buyers already added more than `max_sol`
     SOL to the pool before the buy. The rugs are a two-wallet pattern (one wallet buys the whole curve for 85 SOL, an
@@ -2036,7 +2051,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                                           if args.variant == "trimboth" else None)
                                       or (inflow_reason(pool_inflow_sol(m, at, time.time()),
                                                         _env_float("GRAD_MAX_POOL_INFLOW_SOL", 12.0))
-                                          if args.variant in ("trimquiet", "trimboth") else None)))
+                                          if args.variant in ("trimquiet", "trimboth") else None)
+                                      or dumped_pool_reason(pool_first_and_now(m, at, time.time()),
+                                                            _env_float(f"GRAD_{args.variant.upper()}_MIN_POOL_RATIO", 0.0))))
                                   if args.variant in ("trimdump", "trimquiet", "trimboth", "trimbigpool", "trim6") else
                                   (lambda m, at=at: trimwallet_gate(m, at)) if args.variant == "trimwallet" else
                                   (lambda m, at=at: few_gate(m, at)) if args.variant in FEW_VARIANTS else None),

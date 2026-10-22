@@ -1226,3 +1226,11 @@ def test_wallet_exit_plan_skips_a_pool_that_has_already_dumped():
     assert take is not None and 3.5 <= take <= 15
     take, wallet, why = wallet_exit_plan(look, times, gains, now, 1.0, 0.15)       # price down 85%: a "take" of +600%
     assert take is None and "already dumped" in why
+
+
+def test_dumped_pool_reason_skips_a_pool_far_below_its_first_price():
+    from solana_launch_guard.grad_take_shadow import dumped_pool_reason
+    assert dumped_pool_reason((1.0, 230.0, 0.14), 0.5) == "pool price is 0.14x its first price: already dumped"
+    assert dumped_pool_reason((1.0, 230.0, 0.98), 0.5) is None          # a normal pool
+    assert dumped_pool_reason((1.0, 230.0, 0.14), 0.0) is None          # off by default
+    assert dumped_pool_reason(None, 0.5) is None                        # no pool reading: not a reason to skip
