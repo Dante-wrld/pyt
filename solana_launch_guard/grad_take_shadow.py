@@ -1143,14 +1143,19 @@ def pool_recorder_liquidity(mint: str, now: float, *, db_path: str | Path | None
 def wallet_exit_plan(look_wallets: list | None, rug_times: dict[str, list[float]],
                      pull_gains: dict[str, list[tuple[float, float]]], now: float, first_price: float, now_price: float, *,
                      fraction: float = 0.8, min_prior: int = 3, min_room: float = 3.5, min_hold_pct: float = 10.0,
-                     exempt: set[str] | None = None, known_after: float = 700.0) -> tuple[float | None, str | None, str]:
+                     exempt: set[str] | None = None, known_after: float = 700.0,
+                     max_room: float = 15.0) -> tuple[float | None, str | None, str]:
     """grad-trimwallet-v1's buy-and-exit plan for a token a repeat-rug wallet is holding: (take % above OUR entry, wallet,
     why). The take is `fraction` of that wallet's median gain-at-pull from its earlier pulls (known at least `known_after`
     s before now, at least `min_prior` of them), measured above the pool's first price and converted to our entry; the
     token is bought only if that leaves `min_room`% above our entry (the 3% round trip). Retest 2026-10-20 on every
     fitting graduation with a +30 s holder look, nothing after +40 s used: buy at +40 s, 80% of the median, stop -2%:
     298 trades, 98% hit, 4 big losses, +$46.21 at $10, both halves positive and every day positive; the same rule at
-    +35 s or 100% of the median lost money, so it is a fragile forward test."""
+    +35 s or 100% of the median lost money, so it is a fragile forward test.
+
+    v4 (2026-10-22): a token whose pool price is already well BELOW its first price at the buy was planned as if the
+    gap were room to run (take +626% on EomVYw3j, +930% on 97LzNhSK): the opener had dumped already. EomVYw3j then
+    lost 97% (-$9.69) and 97LzNhSK 14%. Rooms over `max_room`% are skipped; the real plans sit at 3.5-12%."""
     exempt = exempt or set()
     holders = sorted(((float(p), w) for w, p in (look_wallets or []) if float(p) >= min_hold_pct and w not in exempt),
                      reverse=True)
@@ -1170,6 +1175,9 @@ def wallet_exit_plan(look_wallets: list | None, rug_times: dict[str, list[float]
     if room < min_room:
         return None, wallet, (f"{wallet[:8]} usually pulls at +{usual:.1f}%; only {room:+.1f}% left above "
                               f"our entry (needs {min_room:g}%)")
+    if room > max_room:
+        return None, wallet, (f"pool price is {(now_price / first_price - 1) * 100:+.1f}% against its first price: "
+                              f"already dumped (a take of +{room:.0f}% is not a plan)")
     return room, wallet, f"{wallet[:8]} usually pulls at +{usual:.1f}% over the first price: take +{room:.1f}%"
 
 

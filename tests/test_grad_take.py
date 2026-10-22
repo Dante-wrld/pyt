@@ -1214,3 +1214,15 @@ def test_holder_count_reason_without_a_count_uses_the_inflow_limit_when_set():
     assert "no pool inflow" in holder_count_reason({}, 250, inflow_sol=None, max_unknown_inflow_sol=7.0)
     # a known count still decides, whatever the inflow
     assert "900 holders" in holder_count_reason({"holder_count": 900}, 250, inflow_sol=1.0, max_unknown_inflow_sol=7.0)
+
+
+def test_wallet_exit_plan_skips_a_pool_that_has_already_dumped():
+    from solana_launch_guard.grad_take_shadow import wallet_exit_plan
+    now = 2_000_000.0
+    look = [("W" * 44, 13.5)]
+    times = {"W" * 44: [now - 5000, now - 4000, now - 3000]}
+    gains = {"W" * 44: [(now - 5000, 8.0), (now - 4000, 8.0), (now - 3000, 8.0)]}
+    take, wallet, why = wallet_exit_plan(look, times, gains, now, 1.0, 1.02)       # 6.4% over first, +2% now
+    assert take is not None and 3.5 <= take <= 15
+    take, wallet, why = wallet_exit_plan(look, times, gains, now, 1.0, 0.15)       # price down 85%: a "take" of +600%
+    assert take is None and "already dumped" in why
