@@ -1234,3 +1234,11 @@ def test_dumped_pool_reason_skips_a_pool_far_below_its_first_price():
     assert dumped_pool_reason((1.0, 230.0, 0.98), 0.5) is None          # a normal pool
     assert dumped_pool_reason((1.0, 230.0, 0.14), 0.0) is None          # off by default
     assert dumped_pool_reason(None, 0.5) is None                        # no pool reading: not a reason to skip
+
+
+def test_trimwallet45_is_a_wallet_variant_with_its_own_book_and_takes():
+    from solana_launch_guard.grad_take_shadow import GRAD_TRIMWALLET45_AGENT_ID, UNLIMITED_VARIANTS, VARIANTS, WALLET_VARIANTS
+    assert WALLET_VARIANTS == ("trimwallet", "trimwallet45")
+    assert "trimwallet45" in VARIANTS and "trimwallet45" in UNLIMITED_VARIANTS
+    assert VARIANTS["trimwallet45"][0] == GRAD_TRIMWALLET45_AGENT_ID != VARIANTS["trimwallet"][0]
+    assert VARIANTS["trimwallet45"][3] != VARIANTS["trimwallet"][3]
