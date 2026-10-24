@@ -1135,11 +1135,16 @@ def pool_first_and_now(mint: str, graduated_at: float, now: float, *, db_path: s
 
 
 def pool_recorder_liquidity(mint: str, now: float, *, db_path: str | Path | None = None, max_age: float = 20.0,
-                            reference: Callable[[float], float | None] | None = None) -> dict[str, Any] | None:
+                            reference: Callable[[float], float | None] | None = None,
+                            default_sol_usd: float | None = None) -> dict[str, Any] | None:
     """A pool size for a token DexScreener has not priced yet (grad-trimwallet-v1 buys at +40 s): twice the SOL in the pool
     (the pool recorder's newest reserve) at Jupiter's USD per SOL, as {"liquidity_usd": ...}. None when either is missing.
     Without a real size the paper book's exit impact is 100% (impact_pct of a zero-size pool), which booked a +4% win as a
-    -99% loss on 2026-10-20."""
+    -99% loss on 2026-10-20.
+
+    `default_sol_usd` stands in when the SOL reference cannot be computed (on 2026-10-24 trimwallet skipped 23 tokens as
+    "pool size unknown" that had passed its wallet plan: DexScreener had not listed them at +40 s and this fallback
+    came back empty). Only the size estimate uses it (the $20k floor and the exit impact), so a few % off is harmless."""
     try:
         con = sqlite3.connect(f"file:{db_path or POOL_TICKS_DB}?mode=ro", uri=True, timeout=5)
         try:
@@ -1149,7 +1154,7 @@ def pool_recorder_liquidity(mint: str, now: float, *, db_path: str | Path | None
             con.close()
     except (OSError, sqlite3.Error):
         return None
-    sol_usd = (reference or usd_per_sol_reference)(now)
+    sol_usd = (reference or usd_per_sol_reference)(now) or default_sol_usd
     if not row or not row[1] or not sol_usd or now - float(row[0]) > max_age:
         return None
     return {"liquidity_usd": 2.0 * float(row[1]) * float(sol_usd), "symbol": None, "pair_address": None,
@@ -1857,7 +1862,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         min_liquidity = _env_float("GRAD_TRIMBIGPOOL_MIN_POOL_USD", 100000.0)
     pool_lookup = _dexscreener_pool
     if args.variant in WALLET_VARIANTS:  # DexScreener often has no pool size yet at +40 s: fall back to the recorder's SOL
-        pool_lookup = lambda m: _dexscreener_pool(m) or pool_recorder_liquidity(m, time.time())
+        def pool_lookup(m: str) -> dict[str, Any] | None:
+            listed = _dexscreener_pool(m)
+            if listed and (listed.get("liquidity_usd") or 0) > 0:
+                return listed
+            fallback = pool_recorder_liquidity(m, time.time(), default_sol_usd=_env_float("GRAD_SOL_USD_FALLBACK", 100.0))
+            if fallback is None:
+                LOGGER.info("%s: no pool size for %s from DexScreener or the pool recorder", tag, m[:8])
+            return fallback or listed
     max_grad_age = _env_float("GRAD_TAKE_MAX_GRADUATION_AGE_SECONDS", 60.0)
     min_creator_sol = _env_float("GRAD_TAKE_MIN_CREATOR_BUY_SOL", 10.0)
     max_launches = int(_env_float("GRAD_TAKE_MAX_CREATOR_LAUNCHES", 1))

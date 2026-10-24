@@ -1162,6 +1162,10 @@ def test_pool_recorder_liquidity_keeps_a_paper_exit_from_booking_100_percent_imp
     assert pool_recorder_liquidity("X", now, db_path=db, reference=lambda _t: 117.5) is None
     assert pool_recorder_liquidity("M", now + 60, db_path=db, reference=lambda _t: 117.5) is None   # reading too old
     assert pool_recorder_liquidity("M", now, db_path=db, reference=lambda _t: None) is None
+    # no SOL reference (it could not be computed): the stand-in price still gives a size, so the book is not blind
+    stand_in = pool_recorder_liquidity("M", now, db_path=db, reference=lambda _t: None, default_sol_usd=100.0)
+    assert abs(stand_in["liquidity_usd"] - 2 * 240.0 * 100.0) < 1e-6
+    assert pool_recorder_liquidity("X", now, db_path=db, reference=lambda _t: None, default_sol_usd=100.0) is None
 
 
 def test_only_real_pulls_put_a_wallet_on_the_rug_lists(tmp_path):
