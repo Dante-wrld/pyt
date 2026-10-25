@@ -331,6 +331,19 @@ class GradTrimWallet45CapitalBook(CapitalBook):
     )
 
 
+# trimlite with a +10% take and a -3% stop (2026-10-25): on trimlite's last 1,000 trades (723 with price paths) this was
+# the only setting positive in both halves at the measured ~2.6% round trip (+$10.03; -$18.89 at 3%, against -$46.84 /
+# -$75.76 for trimlite's +5%/-1%), with about twice the big losses. Same entries as trimlite.
+GRAD_TRIMLITE10_AGENT_ID = "grad-trimlite10-v1"
+DEFAULT_GRAD_TRIMLITE10_BOOK = "launch_guard_grad_trimlite10_capital.json"
+
+
+class GradTrimLite10CapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIMLITE10_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 GRAD_RUNNER_AGENT_ID = "grad-runner-v1"
 DEFAULT_GRAD_RUNNER_BOOK = "launch_guard_grad_runner_capital.json"
 
@@ -368,6 +381,8 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "trim6": (GRAD_TRIM6_AGENT_ID, GradTrim6CapitalBook, "GRAD_TRIM6_BOOK_PATH", DEFAULT_GRAD_TRIM6_BOOK),
     "trimwallet": (GRAD_TRIMWALLET_AGENT_ID, GradTrimWalletCapitalBook, "GRAD_TRIMWALLET_BOOK_PATH",
                    DEFAULT_GRAD_TRIMWALLET_BOOK),
+    "trimlite10": (GRAD_TRIMLITE10_AGENT_ID, GradTrimLite10CapitalBook, "GRAD_TRIMLITE10_BOOK_PATH",
+                   DEFAULT_GRAD_TRIMLITE10_BOOK),
     "trimwallet45": (GRAD_TRIMWALLET45_AGENT_ID, GradTrimWallet45CapitalBook, "GRAD_TRIMWALLET45_BOOK_PATH",
                      DEFAULT_GRAD_TRIMWALLET45_BOOK),
     "fewholders": (GRAD_FEWHOLDERS_AGENT_ID, GradFewHoldersCapitalBook, "GRAD_FEWHOLDERS_BOOK_PATH",
@@ -375,7 +390,7 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "fewlist": (GRAD_FEWLIST_AGENT_ID, GradFewListCapitalBook, "GRAD_FEWLIST_BOOK_PATH", DEFAULT_GRAD_FEWLIST_BOOK),
     "fewwide": (GRAD_FEWWIDE_AGENT_ID, GradFewWideCapitalBook, "GRAD_FEWWIDE_BOOK_PATH", DEFAULT_GRAD_FEWWIDE_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6", "trimwallet") + FEW_VARIANTS + ("trimwallet45",)   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6", "trimwallet") + FEW_VARIANTS + ("trimwallet45", "trimlite10")   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -1791,14 +1806,14 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6") or args.variant in FEW_VARIANTS
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6", "trimlite10") or args.variant in FEW_VARIANTS
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL", "trimcreator": "GRAD-TRIMCREATOR",
            "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP", "trimbigwallet": "GRAD-TRIMBIGWALLET", "trimquiet": "GRAD-TRIMQUIET",
            "trimboth": "GRAD-TRIMBOTH", "trimbigpool": "GRAD-TRIMBIGPOOL", "trimorig": "GRAD-TRIMORIG", "trim6": "GRAD-TRIM6",
-           "trimwallet": "GRAD-TRIMWALLET", "trimwallet45": "GRAD-TRIMWALLET45", "fewholders": "GRAD-FEWHOLDERS", "fewlist": "GRAD-FEWLIST",
+           "trimwallet": "GRAD-TRIMWALLET", "trimwallet45": "GRAD-TRIMWALLET45", "trimlite10": "GRAD-TRIMLITE10", "fewholders": "GRAD-FEWHOLDERS", "fewlist": "GRAD-FEWLIST",
            "fewwide": "GRAD-FEWWIDE"}.get(args.variant, "GRAD-TAKE")
     policy = variant_exit_policy(args.variant, grad_runner_policy() if args.variant == "runner" else grad_take_policy())
     pool_exit = args.variant == "latepool"
@@ -2065,7 +2080,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                         min_buys_5m=_env_float("GRAD_TRIM_MIN_BUYS_5M", 17),
                         min_traders_5m=_env_float("GRAD_TRIM_MIN_TRADERS_5M", 15),
                         min_sells_5m=_env_float("GRAD_TRIM_MIN_SELLS_5M", 3)))
-                                 if args.variant in ("trim", "trimlite", "trimbig", "trimlow", "trimbigwallet", "trimorig") else
+                                 if args.variant in ("trim", "trimlite", "trimbig", "trimlow", "trimbigwallet", "trimorig", "trimlite10") else
                                  (lambda m, at=at: (trim_reason(
                                      pool_activity(m, at), max_buys=_env_float("GRAD_TRIM_MAX_BUYS", 21),
                                      max_sells=_env_float("GRAD_TRIM_MAX_SELLS", 6),

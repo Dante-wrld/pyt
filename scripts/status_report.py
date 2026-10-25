@@ -49,6 +49,7 @@ BOOKS = [("momentum-take-v1", "launch_guard_momentum_take_capital.json", 10),
          ("grad-trimorig-v1", "launch_guard_grad_trimorig_capital.json", 10),
          ("grad-trim6-v1", "launch_guard_grad_trim6_capital.json", 20),
          ("grad-trimwallet-v1", "launch_guard_grad_trimwallet_capital.json", 10),
+         ("grad-trimlite10-v1", "launch_guard_grad_trimlite10_capital.json", 10),
          ("grad-trimwallet45-v1", "launch_guard_grad_trimwallet45_capital.json", 10),
          ("grad-fewholders-v1", "launch_guard_grad_fewholders_capital.json", 10),
          ("grad-fewlist-v1", "launch_guard_grad_fewlist_capital.json", 10),
@@ -61,11 +62,11 @@ alerts, topups = [], []
 
 procs = int(subprocess.run("pgrep -f '[s]olana_launch_guard|[c]oin_tracker.py' | wc -l",
                            shell=True, capture_output=True, text=True).stdout.strip() or 0)
-EXPECTED_PROCS = 17      # keep in step with HANDOFF.md "What is running"
+EXPECTED_PROCS = 18      # keep in step with HANDOFF.md "What is running"
 if procs != EXPECTED_PROCS:
     alerts.append(f"{procs}/{EXPECTED_PROCS} processes running")
 tb = []
-for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "old_swing_trail_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "grad_late_shadow", "grad_trim_shadow", "grad_trimlite_shadow", "grad_runner_shadow", "grad_trimcreator_shadow", "grad_trimlow_shadow", "grad_trimdump_shadow", "grad_trimbigwallet_shadow", "grad_trimquiet_shadow", "grad_trimboth_shadow", "grad_trimbigpool_shadow", "grad_trimorig_shadow", "grad_trim6_shadow", "grad_trimwallet_shadow", "grad_trimwallet45_shadow", "grad_fewholders_shadow", "grad_fewlist_shadow", "grad_fewwide_shadow", "graduation_crosscheck", "base_pools", "curve_trades", "swap_quote_watch", "rug_autopsy", "holder_watch", "position_holder_watch", "pool_ticks", "older_tokens",
+for name in ("app", "agent_cli", "tracker", "momentum_take_shadow", "young_big_shadow", "young_trail_shadow", "young_step_shadow", "young_guard_shadow", "young_rebuy_shadow", "young_combo_shadow", "old_swing_shadow", "old_swing_trail_shadow", "copy_lowliq_shadow", "grad_take_shadow", "grad_solo_shadow", "grad_shadow_shadow", "grad_late_shadow", "grad_trim_shadow", "grad_trimlite_shadow", "grad_runner_shadow", "grad_trimcreator_shadow", "grad_trimlow_shadow", "grad_trimdump_shadow", "grad_trimbigwallet_shadow", "grad_trimquiet_shadow", "grad_trimboth_shadow", "grad_trimbigpool_shadow", "grad_trimorig_shadow", "grad_trim6_shadow", "grad_trimwallet_shadow", "grad_trimwallet45_shadow", "grad_trimlite10_shadow", "grad_fewholders_shadow", "grad_fewlist_shadow", "grad_fewwide_shadow", "graduation_crosscheck", "base_pools", "curve_trades", "swap_quote_watch", "rug_autopsy", "holder_watch", "position_holder_watch", "pool_ticks", "older_tokens",
              "fast_prices", "eval_tracker"):
     try:
         lines = open(f"{name}.log", errors="ignore").readlines()[-300:]

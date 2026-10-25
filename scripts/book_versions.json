@@ -135,5 +135,9 @@
   "grad-trimwallet45-v1": {
     "since": "2026-10-24T04:33:11",
     "label": "(2026-10-24 12:30 local bug fix, no rule change: tokens that passed the wallet plan were skipped as 'pool size unknown' when DexScreener had not listed them at +40 s and the SOL reference was missing - 23 skips on 10-24; the size estimate now falls back to GRAD_SOL_USD_FALLBACK=100) v1 new 2026-10-23 21:10 local: exactly grad-trimwallet-v1 v4 (wallet exit plan, 5.5% minimum room, 3 earlier pulls, -2% stop, 3% cost, $10) but the buy comes at +45 s instead of +40 s (GRAD_TRIMWALLET45_ENTRY_DELAY_SECONDS). Replay of the rule over all fitting graduations: buy +35 s -$21.25 (12 big losses), +40 s +$4.28 (7), +45 s +$33.86 on 144 trades with 1 big loss, both halves and 8 of 8 days positive; picked from 3 buy times, so a forward test beside trimwallet"
+  },
+  "grad-trimlite10-v1": {
+    "since": "2026-10-25T22:41:25",
+    "label": "v1 new 2026-10-25 local: exactly trimlite's entries (trim screens, +75 s, glitch guard, 3% cost, $10) with a +10% take and a -3% stop (GRAD_TRIMLITE10_TAKE_PCT / STOP_PCT). Replay on trimlite's last 1,000 trades (723 with paths): +$10.03 at the measured ~2.6% round trip (both halves positive), -$18.89 at 3%, against -$46.84 / -$75.76 for +5%/-1%; about twice the big losses (56 vs 25). Owner asked for it after the cost re-measure"
   }
 }

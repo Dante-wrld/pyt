@@ -1258,3 +1258,16 @@ def test_keep_full_ticks_writes_each_mint_once(tmp_path):
     G.keep_full_ticks("A" * 44, path)
     G.keep_full_ticks("B" * 44, path)
     assert path.read_text().split() == ["A" * 44, "B" * 44]
+
+
+def test_trimlite10_is_trimlite_with_its_own_book_and_exit():
+    import os
+    from solana_launch_guard.grad_take_shadow import UNLIMITED_VARIANTS, VARIANTS, grad_take_policy, variant_exit_policy
+    assert "trimlite10" in VARIANTS and "trimlite10" in UNLIMITED_VARIANTS
+    assert VARIANTS["trimlite10"][3] != VARIANTS["trimlite"][3]
+    os.environ["GRAD_TRIMLITE10_TAKE_PCT"], os.environ["GRAD_TRIMLITE10_STOP_PCT"] = "10", "3"
+    try:
+        policy = variant_exit_policy("trimlite10", grad_take_policy())
+        assert policy.early_take_pct == 10 and policy.stop_loss_pct == 3
+    finally:
+        del os.environ["GRAD_TRIMLITE10_TAKE_PCT"], os.environ["GRAD_TRIMLITE10_STOP_PCT"]
