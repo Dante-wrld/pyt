@@ -155,3 +155,22 @@ def test_flush_survives_a_locked_database_and_owes_the_full_thin(tmp_path, monke
     assert calls == [0.0]
     store.flush(now=1011.0)
     assert calls == [0.0, 0.0] and not store.full_thin_owed     # the owed full pass ran
+
+
+def test_tokens_on_the_full_keep_list_are_never_thinned(tmp_path):
+    from solana_launch_guard.pool_ticks import TickStore
+
+    keep = tmp_path / "keep.txt"
+    keep.write_text("K\n")
+    store = TickStore(tmp_path / "t.db", keep_seconds=100.0, prune_every=3600.0, full_keep_path=keep)
+    for at in (10.0, 11.0, 12.5, 14.9):                      # one 5 s slot: 4 ticks each
+        store.add((at, "M", 1, 1.0, 1.0, at))
+        store.add((at, "K", 1, 1.0, 1.0, at))
+    store.flush(now=1000.0)
+    store.flush(now=1000.0 + 3600.0)
+    rows = store.db.execute("SELECT mint, COUNT(*) FROM pool_ticks GROUP BY mint ORDER BY mint").fetchall()
+    assert rows == [("K", 4), ("M", 1)]                      # the kept token has every trade, the other is thinned
+    store2 = TickStore(tmp_path / "u.db", keep_seconds=100.0, full_keep_path=tmp_path / "missing.txt")
+    store2.add((10.0, "K", 1, 1.0, 1.0, 1.0)); store2.add((11.0, "K", 1, 1.0, 1.0, 1.0))
+    store2.flush(now=1000.0); store2.flush(now=1000.0 + 3600.0)
+    assert store2.db.execute("SELECT COUNT(*) FROM pool_ticks").fetchone()[0] == 1   # no list file: thins as before

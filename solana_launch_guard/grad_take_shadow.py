@@ -1300,6 +1300,25 @@ def holder_count_reason(snapshot: dict[str, Any] | None, max_holders: float, *, 
     return None
 
 
+def keep_full_ticks(mint: str, path: str | Path | None = None) -> None:
+    """Put a mint on the pool recorder's full-keep list (its ticks are never thinned); once per mint."""
+    path = Path(path or os.getenv("POOL_TICKS_FULL_KEEP_PATH", "launch_guard_full_ticks_keep.txt"))
+    if mint in _FULL_KEEP_SEEN:
+        return
+    _FULL_KEEP_SEEN.add(mint)
+    try:
+        if mint not in path.read_text().split():
+            with path.open("a") as handle:
+                handle.write(mint + "\n")
+    except FileNotFoundError:
+        path.write_text(mint + "\n")
+    except OSError as exc:
+        LOGGER.info("full-tick keep list not updated for %s: %s", mint[:8], exc)
+
+
+_FULL_KEEP_SEEN: set[str] = set()
+
+
 def dumped_pool_reason(pool: tuple[float, float, float] | None, min_ratio: float) -> str | None:
     """Skip a token whose pool price is already far below its first price at the buy: the opener has dumped and
     Jupiter's price has not caught up (the bot buys a corpse at the stale price). `pool` is `pool_first_and_now`'s
@@ -1815,6 +1834,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             fraction=_env_float("GRAD_TRIMWALLET_EXIT_FRACTION", 0.8),
             min_prior=int(_env_float("GRAD_TRIMWALLET_MIN_PRIOR_PULLS", 3)),
             min_room=_env_float("GRAD_TRIMWALLET_MIN_ROOM_PCT", 3.5), exempt=big_take_wallets())
+        if wallet:              # a listed rug wallet holds 10%+: keep this token's full tick record (pool_ticks)
+            keep_full_ticks(mint)
         if take is None:
             return why
         wallet_plans[mint] = (take, wallet or "", why)

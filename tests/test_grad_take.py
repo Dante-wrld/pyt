@@ -1246,3 +1246,15 @@ def test_trimwallet45_is_a_wallet_variant_with_its_own_book_and_takes():
     assert "trimwallet45" in VARIANTS and "trimwallet45" in UNLIMITED_VARIANTS
     assert VARIANTS["trimwallet45"][0] == GRAD_TRIMWALLET45_AGENT_ID != VARIANTS["trimwallet"][0]
     assert VARIANTS["trimwallet45"][3] != VARIANTS["trimwallet"][3]
+
+
+def test_keep_full_ticks_writes_each_mint_once(tmp_path):
+    from solana_launch_guard import grad_take_shadow as G
+    path = tmp_path / "keep.txt"
+    G._FULL_KEEP_SEEN.clear()
+    G.keep_full_ticks("A" * 44, path)
+    G.keep_full_ticks("A" * 44, path)
+    G._FULL_KEEP_SEEN.clear()                                  # a restarted book does not add it twice either
+    G.keep_full_ticks("A" * 44, path)
+    G.keep_full_ticks("B" * 44, path)
+    assert path.read_text().split() == ["A" * 44, "B" * 44]

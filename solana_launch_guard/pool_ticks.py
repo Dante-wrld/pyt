@@ -48,19 +48,31 @@ from .momentum_take_shadow import _env_float
 LOGGER = logging.getLogger("solana_launch_guard.pool_ticks")
 
 DEFAULT_TICKS_DB = "launch_guard_pool_ticks.db"
+# mints whose ticks are never thinned (one per line): the wallet books add every token where a listed rug wallet holds
+# 10%+, so the full trade-by-trade record before a pull stays for study (C36emcQd, 2026-10-24: matched 0.22 SOL buys and
+# sells every ~2 s from our buy until the pull, a possible volume-bot tell that thinned history cannot show)
+DEFAULT_FULL_KEEP = "launch_guard_full_ticks_keep.txt"
+
+
+def read_keep_list(path: str | Path) -> set[str]:
+    try:
+        return {line.strip() for line in Path(path).read_text().splitlines() if line.strip()}
+    except OSError:
+        return set()
 WSOL_MINT = "So11111111111111111111111111111111111111112"
 PUBLIC_WS = "wss://api.mainnet-beta.solana.com"
 
 
 class TickStore:
     def __init__(self, path: str | Path, *, keep_seconds: float | None = None, prune_every: float = 3600.0,
-                 thin_bucket: float = 5.0) -> None:
+                 thin_bucket: float = 5.0, full_keep_path: str | Path | None = None) -> None:
         # Rows older than keep_seconds are THINNED, not deleted: one tick per token per thin_bucket seconds is kept (the
         # 5 s grid every study uses), at most once per prune_every from flush(). Full resolution ran ~850 MB a day and
         # was only pruned at startup (2026-10-15, 91% disk); thinning keeps the history at a small fraction of that.
         self.keep_seconds = keep_seconds
         self.prune_every = prune_every
         self.thin_bucket = thin_bucket
+        self.full_keep_path = full_keep_path
         self.last_prune = 0.0
         self.full_thin_owed = True             # the first successful pass thins everything old
         self.db = sqlite3.connect(str(path), timeout=10)
@@ -100,13 +112,18 @@ class TickStore:
         self.db.commit()
 
     def thin(self, before: float, *, after: float = 0.0) -> int:
-        """Keep only the last tick of each token in each thin_bucket-second slot between `after` and `before`."""
+        """Keep only the last tick of each token in each thin_bucket-second slot between `after` and `before`; tokens on
+        the full-keep list keep every tick."""
         bucket = self.thin_bucket
         lo, hi = math.floor(after / bucket) * bucket, math.floor(before / bucket) * bucket
         if hi <= lo:
             return 0
+        keep = read_keep_list(self.full_keep_path) if self.full_keep_path else set()
+        self.db.execute("CREATE TEMP TABLE IF NOT EXISTS full_keep (mint TEXT PRIMARY KEY)")
+        self.db.execute("DELETE FROM full_keep")
+        self.db.executemany("INSERT OR IGNORE INTO full_keep VALUES (?)", [(m,) for m in keep])
         cursor = self.db.execute(
-            "DELETE FROM pool_ticks WHERE at >= ? AND at < ? AND rowid NOT IN ("
+            "DELETE FROM pool_ticks WHERE at >= ? AND at < ? AND mint NOT IN (SELECT mint FROM full_keep) AND rowid NOT IN ("
             "SELECT MAX(rowid) FROM pool_ticks WHERE at >= ? AND at < ? GROUP BY mint, CAST(at / ? AS INTEGER))",
             (lo, hi, lo, hi, bucket))
         self.db.commit()
@@ -377,7 +394,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--db", default=os.getenv("POOL_TICKS_DB", DEFAULT_TICKS_DB))
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    store = TickStore(args.db, keep_seconds=_env_float("POOL_TICKS_KEEP_DAYS", 7.0) * 86400)
+    store = TickStore(args.db, keep_seconds=_env_float("POOL_TICKS_KEEP_DAYS", 7.0) * 86400,
+                      full_keep_path=os.getenv("POOL_TICKS_FULL_KEEP_PATH", DEFAULT_FULL_KEEP))
     store.flush()                                      # thins once at startup, then hourly from the loop's flushes
     http = os.getenv("SOLANA_RPC_HTTP_URL", "https://api.mainnet-beta.solana.com")
     ws_url = os.getenv("SOLANA_RPC_WS_URL") or (
