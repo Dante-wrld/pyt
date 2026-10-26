@@ -1271,3 +1271,14 @@ def test_trimlite10_is_trimlite_with_its_own_book_and_exit():
         assert policy.early_take_pct == 10 and policy.stop_loss_pct == 3
     finally:
         del os.environ["GRAD_TRIMLITE10_TAKE_PCT"], os.environ["GRAD_TRIMLITE10_STOP_PCT"]
+
+
+def test_rugcheck_risk_reason_skips_the_market_cap_per_holder_warning_and_waits_for_a_report():
+    from solana_launch_guard.grad_take_shadow import RC_VARIANTS, UNLIMITED_VARIANTS, VARIANTS, rugcheck_risk_reason
+    flagged = {"rc_score": 65, "rc_risks": ["High market cap per holder:warn", "High ownership:danger"]}
+    clean = {"rc_score": 59, "rc_risks": ["High ownership:danger", "Single holder ownership:danger"]}
+    assert "High market cap per holder" in rugcheck_risk_reason(flagged)
+    assert rugcheck_risk_reason(clean) is None
+    assert rugcheck_risk_reason({}).startswith("wait: ") and rugcheck_risk_reason(None).startswith("wait: ")
+    for v in RC_VARIANTS:
+        assert v in VARIANTS and v in UNLIMITED_VARIANTS

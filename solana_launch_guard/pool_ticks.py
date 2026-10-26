@@ -423,6 +423,8 @@ def main(argv: list[str] | None = None) -> None:
              os.getenv("GRAD_TRIMORIG_BOOK_PATH", "launch_guard_grad_trimorig_capital.json"),
              os.getenv("GRAD_TRIM6_BOOK_PATH", "launch_guard_grad_trim6_capital.json"),
              os.getenv("GRAD_TRIMWALLET_BOOK_PATH", "launch_guard_grad_trimwallet_capital.json"),
+             os.getenv("GRAD_TRIMRC_BOOK_PATH", "launch_guard_grad_trimrc_capital.json"),
+             os.getenv("GRAD_TRIMRC10_BOOK_PATH", "launch_guard_grad_trimrc10_capital.json"),
              os.getenv("GRAD_TRIMLITE10_BOOK_PATH", "launch_guard_grad_trimlite10_capital.json"),
              os.getenv("GRAD_TRIMWALLET45_BOOK_PATH", "launch_guard_grad_trimwallet45_capital.json"),
              os.getenv("GRAD_FEWHOLDERS_BOOK_PATH", "launch_guard_grad_fewholders_capital.json"),

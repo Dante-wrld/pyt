@@ -344,6 +344,29 @@ class GradTrimLite10CapitalBook(CapitalBook):
     )
 
 
+# trimlite's entries minus tokens RugCheck flags "High market cap per holder" (2026-10-26): on trimlite's 1,083 live trades
+# the flagged ones (score 65) rugged 3.7% / 4.9% (older 60% / newest 40%) and lost -$33.90 / -$63.88; the rest rugged 2.4% /
+# 2.0% and made +$0.62 / +$5.62 at the 3% cost. trimrc keeps trimlite's +5%/-1% exit, trimrc10 trimlite10's +10%/-3%.
+GRAD_TRIMRC_AGENT_ID = "grad-trimrc-v1"
+DEFAULT_GRAD_TRIMRC_BOOK = "launch_guard_grad_trimrc_capital.json"
+GRAD_TRIMRC10_AGENT_ID = "grad-trimrc10-v1"
+DEFAULT_GRAD_TRIMRC10_BOOK = "launch_guard_grad_trimrc10_capital.json"
+RC_VARIANTS = ("trimrc", "trimrc10")
+RC_BLOCK_RISKS = ("High market cap per holder",)
+
+
+class GradTrimRcCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIMRC_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
+class GradTrimRc10CapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIMRC10_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
 GRAD_RUNNER_AGENT_ID = "grad-runner-v1"
 DEFAULT_GRAD_RUNNER_BOOK = "launch_guard_grad_runner_capital.json"
 
@@ -381,6 +404,8 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "trim6": (GRAD_TRIM6_AGENT_ID, GradTrim6CapitalBook, "GRAD_TRIM6_BOOK_PATH", DEFAULT_GRAD_TRIM6_BOOK),
     "trimwallet": (GRAD_TRIMWALLET_AGENT_ID, GradTrimWalletCapitalBook, "GRAD_TRIMWALLET_BOOK_PATH",
                    DEFAULT_GRAD_TRIMWALLET_BOOK),
+    "trimrc": (GRAD_TRIMRC_AGENT_ID, GradTrimRcCapitalBook, "GRAD_TRIMRC_BOOK_PATH", DEFAULT_GRAD_TRIMRC_BOOK),
+    "trimrc10": (GRAD_TRIMRC10_AGENT_ID, GradTrimRc10CapitalBook, "GRAD_TRIMRC10_BOOK_PATH", DEFAULT_GRAD_TRIMRC10_BOOK),
     "trimlite10": (GRAD_TRIMLITE10_AGENT_ID, GradTrimLite10CapitalBook, "GRAD_TRIMLITE10_BOOK_PATH",
                    DEFAULT_GRAD_TRIMLITE10_BOOK),
     "trimwallet45": (GRAD_TRIMWALLET45_AGENT_ID, GradTrimWallet45CapitalBook, "GRAD_TRIMWALLET45_BOOK_PATH",
@@ -390,7 +415,7 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
     "fewlist": (GRAD_FEWLIST_AGENT_ID, GradFewListCapitalBook, "GRAD_FEWLIST_BOOK_PATH", DEFAULT_GRAD_FEWLIST_BOOK),
     "fewwide": (GRAD_FEWWIDE_AGENT_ID, GradFewWideCapitalBook, "GRAD_FEWWIDE_BOOK_PATH", DEFAULT_GRAD_FEWWIDE_BOOK),
 }
-UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6", "trimwallet") + FEW_VARIANTS + ("trimwallet45", "trimlite10")   # no cash or slot limit, so only the rules differ
+UNLIMITED_VARIANTS = ("shadow", "filter", "late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6", "trimwallet") + FEW_VARIANTS + ("trimwallet45", "trimlite10") + RC_VARIANTS   # no cash or slot limit, so only the rules differ
 SHADOW_CASH_USD = 100_000.0       # never the limit: the shadow takes every fitting graduation
 SHADOW_MAX_OPEN = 60
 
@@ -1334,6 +1359,20 @@ def keep_full_ticks(mint: str, path: str | Path | None = None) -> None:
 _FULL_KEEP_SEEN: set[str] = set()
 
 
+def rugcheck_risk_reason(report: dict[str, Any] | None, block: tuple[str, ...] = RC_BLOCK_RISKS) -> str | None:
+    """grad-trimrc*: skip a token whose RugCheck report lists one of `block` (by risk name, any level). No report yet is a
+    'wait: ' (the lookup runs from about +10 s); still none by the last attempt is a skip: the 48 trimlite trades with no
+    report rugged 6%."""
+    risks = (report or {}).get("rc_risks")
+    if not report or risks is None:
+        return "wait: no RugCheck report yet"
+    for risk in risks:
+        name = str(risk).split(":")[0]
+        if name in block:
+            return f"RugCheck flags '{risk}' (score {report.get('rc_score')})"
+    return None
+
+
 def dumped_pool_reason(pool: tuple[float, float, float] | None, min_ratio: float) -> str | None:
     """Skip a token whose pool price is already far below its first price at the buy: the opener has dumped and
     Jupiter's price has not caught up (the bot buys a corpse at the stale price). `pool` is `pool_first_and_now`'s
@@ -1806,14 +1845,14 @@ def main(argv: Sequence[str] | None = None) -> None:
                       else (int(_env_float("GRAD_COMBO_MIN_POOL_TICKS", 0)) or None) if args.variant == "combo"
                       else None)
     max_pool_ticks = (int(_env_float("GRAD_COMBO_MAX_POOL_TICKS", 60)) or None) if args.variant == "combo" else None
-    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6", "trimlite10") or args.variant in FEW_VARIANTS
+    late_entry = args.variant in ("late", "combo", "trim", "trimlite", "trimbig", "runner", "latepool", "trimcreator", "trimlow", "trimdump", "trimbigwallet", "trimquiet", "trimboth", "trimbigpool", "trimorig", "trim6", "trimlite10") or args.variant in FEW_VARIANTS + RC_VARIANTS
     log_waits = _env_float("GRAD_LOG_WAITS", 0.0) > 0
     tag = {"solo": "GRAD-SOLO", "shadow": "GRAD-SHADOW", "filter": "GRAD-FILTER",
            "late": "GRAD-LATE", "combo": "GRAD-COMBO", "trim": "GRAD-TRIM",
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL", "trimcreator": "GRAD-TRIMCREATOR",
            "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP", "trimbigwallet": "GRAD-TRIMBIGWALLET", "trimquiet": "GRAD-TRIMQUIET",
            "trimboth": "GRAD-TRIMBOTH", "trimbigpool": "GRAD-TRIMBIGPOOL", "trimorig": "GRAD-TRIMORIG", "trim6": "GRAD-TRIM6",
-           "trimwallet": "GRAD-TRIMWALLET", "trimwallet45": "GRAD-TRIMWALLET45", "trimlite10": "GRAD-TRIMLITE10", "fewholders": "GRAD-FEWHOLDERS", "fewlist": "GRAD-FEWLIST",
+           "trimwallet": "GRAD-TRIMWALLET", "trimwallet45": "GRAD-TRIMWALLET45", "trimlite10": "GRAD-TRIMLITE10", "trimrc": "GRAD-TRIMRC", "trimrc10": "GRAD-TRIMRC10", "fewholders": "GRAD-FEWHOLDERS", "fewlist": "GRAD-FEWLIST",
            "fewwide": "GRAD-FEWWIDE"}.get(args.variant, "GRAD-TAKE")
     policy = variant_exit_policy(args.variant, grad_runner_policy() if args.variant == "runner" else grad_take_policy())
     pool_exit = args.variant == "latepool"
@@ -1957,6 +1996,19 @@ def main(argv: Sequence[str] | None = None) -> None:
         return buy_snaps[mint]
 
     snap_tries: dict[str, float] = {}
+
+    def rc_gate(mint: str, graduated_at: float) -> str | None:
+        """grad-trimrc*: trimlite's screens, then skip a token RugCheck flags "High market cap per holder"."""
+        reason = trim_reason(
+            pool_activity(mint, graduated_at), max_buys=_env_float("GRAD_TRIM_MAX_BUYS", 21),
+            max_sells=_env_float("GRAD_TRIM_MAX_SELLS", 6),
+            min_volume_ratio=_env_float("GRAD_TRIM_MIN_VOLUME_RATIO", 0.75), snapshot=None, require_snapshot=False)
+        if reason:
+            return reason
+        if rugcheck is None:
+            return "RugCheck lookups are off (GRAD_RUGCHECK=0)"
+        rugcheck.request(mint)
+        return rugcheck_risk_reason(rugcheck.get(mint))
 
     def few_gate(mint: str, graduated_at: float) -> str | None:
         """grad-few* books: trimlite's screens, then (fewlist) trim6's rug-rate wallet list, then the holder count."""
@@ -2120,7 +2172,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                                                             _env_float(f"GRAD_{args.variant.upper()}_MIN_POOL_RATIO", 0.0))))
                                   if args.variant in ("trimdump", "trimquiet", "trimboth", "trimbigpool", "trim6") else
                                   (lambda m, at=at: trimwallet_gate(m, at)) if args.variant in WALLET_VARIANTS else
-                                  (lambda m, at=at: few_gate(m, at)) if args.variant in FEW_VARIANTS else None),
+                                  (lambda m, at=at: few_gate(m, at)) if args.variant in FEW_VARIANTS else
+                                  (lambda m, at=at: rc_gate(m, at)) if args.variant in RC_VARIANTS else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
                                   else "in the 12 s before the buy"),

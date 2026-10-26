@@ -147,5 +147,13 @@
   "xstock-guard-v1": {
     "since": "2026-10-26T00:52:48",
     "label": "v1 new 2026-10-25 local: the same 8 stocks; holds, sells a stock 20% under its peak since the buy, buys back above its 70-hour average (starts in the stocks above that average); replay +49.1% / +10.3% (the best exit rule, still behind holding)"
+  },
+  "grad-trimrc-v1": {
+    "since": "2026-10-26T17:24:49",
+    "label": "v1 new 2026-10-26 local: trimlite's entries, skipping tokens RugCheck flags 'High market cap per holder' (rugcheck_risk_reason; no report by the last attempt = skip). On trimlite's 1,083 live trades the flagged ones rugged 3.7%/4.9% (older/newest) and lost -$33.90/-$63.88; the rest rugged 2.4%/2.0% and made +$0.62/+$5.62 at 3% cost. One of ~35 features tried (a shuffle test gives 2 such in 24% of random runs), so a forward test; trimlite's +5%/-1% exit"
+  },
+  "grad-trimrc10-v1": {
+    "since": "2026-10-26T17:24:49",
+    "label": "v1 new 2026-10-26 local: trimlite's entries, skipping tokens RugCheck flags 'High market cap per holder' (rugcheck_risk_reason; no report by the last attempt = skip). On trimlite's 1,083 live trades the flagged ones rugged 3.7%/4.9% (older/newest) and lost -$33.90/-$63.88; the rest rugged 2.4%/2.0% and made +$0.62/+$5.62 at 3% cost. One of ~35 features tried (a shuffle test gives 2 such in 24% of random runs), so a forward test; trimlite10's +10%/-3% exit"
   }
 }
