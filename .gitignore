@@ -93,3 +93,5 @@ launch_guard_grad_trimwallet_takes.json
 scripts/few_holders/few_holders_data.pkl
 scripts/young_review/*.pkl
 launch_guard_full_ticks_keep.txt
+launch_guard_xstock_*.json
+launch_guard_xstock_hours.jsonl

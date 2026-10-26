@@ -139,5 +139,13 @@
   "grad-trimlite10-v1": {
     "since": "2026-10-25T22:41:25",
     "label": "v1 new 2026-10-25 local: exactly trimlite's entries (trim screens, +75 s, glitch guard, 3% cost, $10) with a +10% take and a -3% stop (GRAD_TRIMLITE10_TAKE_PCT / STOP_PCT). Replay on trimlite's last 1,000 trades (723 with paths): +$10.03 at the measured ~2.6% round trip (both halves positive), -$18.89 at 3%, against -$46.84 / -$75.76 for +5%/-1%; about twice the big losses (56 vs 25). Owner asked for it after the cost re-measure"
+  },
+  "xstock-hold-v1": {
+    "since": "2026-10-26T00:52:48",
+    "label": "v1 new 2026-10-25 local: paper buy-and-hold of 8 tokenized stocks (NVDAx TSLAx AAPLx SPYx MSFTx AMZNx METAx GOOGLx), $100 each, Jupiter prices, 0.5% round trip; replay of ~3 years hourly: +79.4% older 60% / +18.6% newest 40%, better than every trading rule tested"
+  },
+  "xstock-guard-v1": {
+    "since": "2026-10-26T00:52:48",
+    "label": "v1 new 2026-10-25 local: the same 8 stocks; holds, sells a stock 20% under its peak since the buy, buys back above its 70-hour average (starts in the stocks above that average); replay +49.1% / +10.3% (the best exit rule, still behind holding)"
   }
 }
