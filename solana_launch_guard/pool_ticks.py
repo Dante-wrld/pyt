@@ -383,6 +383,16 @@ async def run(store: TickStore, *, ws_url: str, rpc: Any, index: CreateIndex, gr
             await asyncio.sleep(2.0)
 
 
+def recorder_rpc_urls(env: Any) -> tuple[str, str]:
+    """(HTTP, WebSocket) RPC for the recorder. POOL_TICKS_RPC_HTTP_URL / POOL_TICKS_RPC_WS_URL point only this process
+    elsewhere (the public RPC while Helius was capped on 2026-10-26); otherwise the shared SOLANA_RPC_* settings."""
+    own = env.get("POOL_TICKS_RPC_HTTP_URL")
+    http = own or env.get("SOLANA_RPC_HTTP_URL", "https://api.mainnet-beta.solana.com")
+    ws_url = (env.get("POOL_TICKS_RPC_WS_URL") if own else env.get("SOLANA_RPC_WS_URL")) or (
+        http.replace("https://", "wss://").replace("http://", "ws://"))
+    return http, ws_url
+
+
 def main(argv: list[str] | None = None) -> None:
     from .eval_cli import _load_dotenv
     from .wallet import SolanaRpc
@@ -397,9 +407,7 @@ def main(argv: list[str] | None = None) -> None:
     store = TickStore(args.db, keep_seconds=_env_float("POOL_TICKS_KEEP_DAYS", 7.0) * 86400,
                       full_keep_path=os.getenv("POOL_TICKS_FULL_KEEP_PATH", DEFAULT_FULL_KEEP))
     store.flush()                                      # thins once at startup, then hourly from the loop's flushes
-    http = os.getenv("SOLANA_RPC_HTTP_URL", "https://api.mainnet-beta.solana.com")
-    ws_url = os.getenv("SOLANA_RPC_WS_URL") or (
-        http.replace("https://", "wss://").replace("http://", "ws://"))
+    http, ws_url = recorder_rpc_urls(os.environ)
     start_after = _env_float("GRAD_TICKS_START_SECONDS", 20.0)
     watch_for = _env_float("GRAD_TICKS_WATCH_SECONDS", 720.0)
     books = [os.getenv("GRAD_TAKE_BOOK_PATH", DEFAULT_GRAD_TAKE_BOOK),

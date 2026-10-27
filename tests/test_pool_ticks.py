@@ -8,9 +8,20 @@ from solana_launch_guard.pool_ticks import (
     TickStore,
     held_grad_mints,
     price_sol,
+    recorder_rpc_urls,
     vault_amount,
     watch_targets,
 )
+
+
+def test_the_recorder_can_use_its_own_rpc():
+    shared = {"SOLANA_RPC_HTTP_URL": "https://shared.example", "SOLANA_RPC_WS_URL": "wss://shared.example/ws"}
+    assert recorder_rpc_urls(shared) == ("https://shared.example", "wss://shared.example/ws")
+    own = dict(shared, POOL_TICKS_RPC_HTTP_URL="https://public.example")
+    assert recorder_rpc_urls(own) == ("https://public.example", "wss://public.example")   # never the shared socket
+    own["POOL_TICKS_RPC_WS_URL"] = "wss://public.example/ws"
+    assert recorder_rpc_urls(own) == ("https://public.example", "wss://public.example/ws")
+    assert recorder_rpc_urls({}) == ("https://api.mainnet-beta.solana.com", "wss://api.mainnet-beta.solana.com")
 
 
 def test_price_is_sol_over_tokens():
