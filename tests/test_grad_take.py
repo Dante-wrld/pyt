@@ -1282,3 +1282,4 @@ def test_rugcheck_risk_reason_skips_the_market_cap_per_holder_warning_and_waits_
     assert rugcheck_risk_reason({}).startswith("wait: ") and rugcheck_risk_reason(None).startswith("wait: ")
     for v in RC_VARIANTS:
         assert v in VARIANTS and v in UNLIMITED_VARIANTS
+    assert "trimrcwide" in RC_VARIANTS and VARIANTS["trimrcwide"][0] == "grad-trimrcwide-v1"   # own book, wider entries

@@ -38,7 +38,7 @@
   },
   "grad-trimlite-v1": {
     "since": "2026-10-16T06:15:09",
-    "label": "REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s "
+    "label": "RETIRED 2026-11-11 21:30 local (owner OK: -$113.50 on 1,181 trades, 41 rugs; trimlite10 is ~$32 ahead on the same 161 entries and is now the baseline; ledger in .book_backups/*20261111_212726_retire); before: REAL COSTS from 2026-10-15 23:15-23:20 local: 3.0% round trip (was 1.2%); before: price-glitch guard from 2026-10-15 19:29 local (a -15% or worse reading must repeat on the next reading or be confirmed by the pool; the version window was kept so the record stays continuous); +30 s "
   },
   "grad-trimbig-v1": {
     "since": "2026-10-12T19:03:50",
@@ -150,10 +150,14 @@
   },
   "grad-trimrc-v1": {
     "since": "2026-10-26T17:24:49",
-    "label": "v1 new 2026-10-26 local: trimlite's entries, skipping tokens RugCheck flags 'High market cap per holder' (rugcheck_risk_reason; no report by the last attempt = skip). On trimlite's 1,083 live trades the flagged ones rugged 3.7%/4.9% (older/newest) and lost -$33.90/-$63.88; the rest rugged 2.4%/2.0% and made +$0.62/+$5.62 at 3% cost. One of ~35 features tried (a shuffle test gives 2 such in 24% of random runs), so a forward test; trimlite's +5%/-1% exit"
+    "label": "RETIRED 2026-11-11 21:30 local (owner OK: +$0.62 on 19 trades vs trimrc10 +$18.12 on the same entries; the +5/-1 exit is the weaker one; ledger in .book_backups/*20261111_212726_retire); before: v1 new 2026-10-26 local: trimlite's entries, skipping tokens RugCheck flags 'High market cap per holder' (rugcheck_risk_reason; no report by the last attempt = skip). On trimlite's 1,083 live trades the flagged ones rugged 3.7%/4.9% (older/newest) and lost -$33.90/-$63.88; the rest rugged 2.4%/2.0% and made +$0.62/+$5.62 at 3% cost. One of ~35 features tried (a shuffle test gives 2 such in 24% of random runs), so a forward test; trimlite's +5%/-1% exit"
   },
   "grad-trimrc10-v1": {
     "since": "2026-10-26T17:24:49",
     "label": "v1 new 2026-10-26 local: trimlite's entries, skipping tokens RugCheck flags 'High market cap per holder' (rugcheck_risk_reason; no report by the last attempt = skip). On trimlite's 1,083 live trades the flagged ones rugged 3.7%/4.9% (older/newest) and lost -$33.90/-$63.88; the rest rugged 2.4%/2.0% and made +$0.62/+$5.62 at 3% cost. One of ~35 features tried (a shuffle test gives 2 such in 24% of random runs), so a forward test; trimlite10's +10%/-3% exit"
+  },
+  "grad-trimrcwide-v1": {
+    "since": "2026-11-12T04:27:00",
+    "label": "v1 new 2026-11-11 21:30 local: trimrc10 (trimlite's screens, skip RugCheck 'High market cap per holder', +10%/-3%) on a wider set: creator buy 3+ SOL (was 10) and pool $12k+ (was $20k). Why: trimrc10 made +$18.12 on 19 trades with 0 rugs but trades about once every 2 days; on the same 97 trimlite10 entries the 78 flagged tokens lost -$20.64 with all 5 rugs. Forward test only (RugCheck results were not saved for tokens no book bought). Compare with trimrc10; split its trades by creator buy and pool size"
   }
 }

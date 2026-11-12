@@ -351,7 +351,11 @@ GRAD_TRIMRC_AGENT_ID = "grad-trimrc-v1"
 DEFAULT_GRAD_TRIMRC_BOOK = "launch_guard_grad_trimrc_capital.json"
 GRAD_TRIMRC10_AGENT_ID = "grad-trimrc10-v1"
 DEFAULT_GRAD_TRIMRC10_BOOK = "launch_guard_grad_trimrc10_capital.json"
-RC_VARIANTS = ("trimrc", "trimrc10")
+# trimrcwide (2026-11-11): trimrc10 on a wider set, to get its forward test past ~1 trade every 2 days: creator buy 3+ SOL
+# (was 10) and pool $12k+ (was $20k). Not replayable (RugCheck results were only saved for tokens the books bought).
+GRAD_TRIMRCWIDE_AGENT_ID = "grad-trimrcwide-v1"
+DEFAULT_GRAD_TRIMRCWIDE_BOOK = "launch_guard_grad_trimrcwide_capital.json"
+RC_VARIANTS = ("trimrc", "trimrc10", "trimrcwide")
 RC_BLOCK_RISKS = ("High market cap per holder",)
 
 
@@ -364,6 +368,12 @@ class GradTrimRcCapitalBook(CapitalBook):
 class GradTrimRc10CapitalBook(CapitalBook):
     AGENTS: tuple[tuple[str, AgentRole], ...] = (
         (GRAD_TRIMRC10_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
+    )
+
+
+class GradTrimRcWideCapitalBook(CapitalBook):
+    AGENTS: tuple[tuple[str, AgentRole], ...] = (
+        (GRAD_TRIMRCWIDE_AGENT_ID, AgentRole.OPPORTUNITY_HUNTER),
     )
 
 
@@ -406,6 +416,7 @@ VARIANTS: dict[str, tuple[str, type[CapitalBook], str, str]] = {
                    DEFAULT_GRAD_TRIMWALLET_BOOK),
     "trimrc": (GRAD_TRIMRC_AGENT_ID, GradTrimRcCapitalBook, "GRAD_TRIMRC_BOOK_PATH", DEFAULT_GRAD_TRIMRC_BOOK),
     "trimrc10": (GRAD_TRIMRC10_AGENT_ID, GradTrimRc10CapitalBook, "GRAD_TRIMRC10_BOOK_PATH", DEFAULT_GRAD_TRIMRC10_BOOK),
+    "trimrcwide": (GRAD_TRIMRCWIDE_AGENT_ID, GradTrimRcWideCapitalBook, "GRAD_TRIMRCWIDE_BOOK_PATH", DEFAULT_GRAD_TRIMRCWIDE_BOOK),
     "trimlite10": (GRAD_TRIMLITE10_AGENT_ID, GradTrimLite10CapitalBook, "GRAD_TRIMLITE10_BOOK_PATH",
                    DEFAULT_GRAD_TRIMLITE10_BOOK),
     "trimwallet45": (GRAD_TRIMWALLET45_AGENT_ID, GradTrimWallet45CapitalBook, "GRAD_TRIMWALLET45_BOOK_PATH",
@@ -1852,7 +1863,7 @@ def main(argv: Sequence[str] | None = None) -> None:
            "trimlite": "GRAD-TRIMLITE", "trimbig": "GRAD-TRIMBIG", "runner": "GRAD-RUNNER", "latepool": "GRAD-LATEPOOL", "trimcreator": "GRAD-TRIMCREATOR",
            "trimlow": "GRAD-TRIMLOW", "trimdump": "GRAD-TRIMDUMP", "trimbigwallet": "GRAD-TRIMBIGWALLET", "trimquiet": "GRAD-TRIMQUIET",
            "trimboth": "GRAD-TRIMBOTH", "trimbigpool": "GRAD-TRIMBIGPOOL", "trimorig": "GRAD-TRIMORIG", "trim6": "GRAD-TRIM6",
-           "trimwallet": "GRAD-TRIMWALLET", "trimwallet45": "GRAD-TRIMWALLET45", "trimlite10": "GRAD-TRIMLITE10", "trimrc": "GRAD-TRIMRC", "trimrc10": "GRAD-TRIMRC10", "fewholders": "GRAD-FEWHOLDERS", "fewlist": "GRAD-FEWLIST",
+           "trimwallet": "GRAD-TRIMWALLET", "trimwallet45": "GRAD-TRIMWALLET45", "trimlite10": "GRAD-TRIMLITE10", "trimrc": "GRAD-TRIMRC", "trimrc10": "GRAD-TRIMRC10", "trimrcwide": "GRAD-TRIMRCWIDE", "fewholders": "GRAD-FEWHOLDERS", "fewlist": "GRAD-FEWLIST",
            "fewwide": "GRAD-FEWWIDE"}.get(args.variant, "GRAD-TAKE")
     policy = variant_exit_policy(args.variant, grad_runner_policy() if args.variant == "runner" else grad_take_policy())
     pool_exit = args.variant == "latepool"
@@ -1947,6 +1958,9 @@ def main(argv: Sequence[str] | None = None) -> None:
             return fallback or listed
     max_grad_age = _env_float("GRAD_TAKE_MAX_GRADUATION_AGE_SECONDS", 60.0)
     min_creator_sol = _env_float("GRAD_TAKE_MIN_CREATOR_BUY_SOL", 10.0)
+    if args.variant == "trimrcwide":  # needs POOL_TICKS_MIN_CREATOR_SOL at or under this, or the recorder has no activity
+        min_liquidity = _env_float("GRAD_TRIMRCWIDE_MIN_POOL_USD", 12000.0)
+        min_creator_sol = _env_float("GRAD_TRIMRCWIDE_MIN_CREATOR_BUY_SOL", 3.0)
     max_launches = int(_env_float("GRAD_TAKE_MAX_CREATOR_LAUNCHES", 1))
     grad_path = os.getenv("GRADUATIONS_PATH", DEFAULT_GRADUATIONS_PATH)
     index = CreateIndex(days=_env_float("GRAD_TAKE_CREATOR_DAYS", 3.0))

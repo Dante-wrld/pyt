@@ -5,8 +5,8 @@
 #   scripts/bot.sh stop      # stops them all (the books keep their open positions in their ledger files)
 #   scripts/bot.sh status    # which are up
 #
-# The list matches HANDOFF.md "What is running" (22 processes: the app starts its own portfolio-display window).
-# Since 2026-10-23 only trimlite, trimlite10, trimrc, trimrc10, trimwallet, trimwallet45 and the two xstock books trade (trimorig and trim6 retired); the few-holders books were retired 2026-10-21;
+# The list matches HANDOFF.md "What is running" (21 processes: the app starts its own portfolio-display window).
+# Since 2026-11-11 only trimlite10, trimrc10, trimrcwide, trimwallet, trimwallet45 and the two xstock books trade (trimlite and trimrc retired 11-11, trimorig and trim6 10-23); the few-holders books were retired 2026-10-21;
 # every other book is retired and NOT here.
 cd "$(dirname "$0")/.." || exit 1
 PY=${PY:-python3}
@@ -26,10 +26,9 @@ PROCS=(
   "curve_trades|curve_trades.log|-m solana_launch_guard.curve_trades"
   "base_pools|base_pools.log|-m solana_launch_guard.base_pools"
   "swap_quote_watch|swap_quote_watch.log|-m solana_launch_guard.swap_quote_watch"
-  "grad_trimlite|grad_trimlite_shadow.log|-m solana_launch_guard.grad_take_shadow --variant trimlite"
   "grad_trimlite10|grad_trimlite10_shadow.log|-m solana_launch_guard.grad_take_shadow --variant trimlite10"
-  "grad_trimrc|grad_trimrc_shadow.log|-m solana_launch_guard.grad_take_shadow --variant trimrc"
   "grad_trimrc10|grad_trimrc10_shadow.log|-m solana_launch_guard.grad_take_shadow --variant trimrc10"
+  "grad_trimrcwide|grad_trimrcwide_shadow.log|-m solana_launch_guard.grad_take_shadow --variant trimrcwide"
   "grad_trimwallet|grad_trimwallet_shadow.log|-m solana_launch_guard.grad_take_shadow --variant trimwallet"
   "grad_trimwallet45|grad_trimwallet45_shadow.log|-m solana_launch_guard.grad_take_shadow --variant trimwallet45"
   "xstock_hold|xstock_hold.log|-m solana_launch_guard.xstock_hold_shadow --rule hold"
@@ -59,6 +58,6 @@ case "${1:-status}" in
       IFS='|' read -r name log args <<<"$entry"
       if running "$args"; then up=$((up+1)); else echo "DOWN     $name"; fi
     done
-    echo "$up of ${#PROCS[@]} up (the app opens its own portfolio window, the 22nd process)" ;;
+    echo "$up of ${#PROCS[@]} up (the app opens its own portfolio window, the 21st process)" ;;
   *) echo "usage: $0 start|stop|status"; exit 2 ;;
 esac

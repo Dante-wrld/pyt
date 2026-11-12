@@ -279,7 +279,7 @@ def resolve_vaults(mint: str, rpc: Any, ctx: ssl.SSLContext) -> tuple[str, str, 
 
 
 async def run(store: TickStore, *, ws_url: str, rpc: Any, index: CreateIndex, grad_path: str,
-              books: list[str], start_after: float, watch_for: float) -> None:
+              books: list[str], start_after: float, watch_for: float, min_creator_sol: float = 10.0) -> None:
     import certifi
     import websockets
 
@@ -305,7 +305,7 @@ async def run(store: TickStore, *, ws_url: str, rpc: Any, index: CreateIndex, gr
                             now, read_graduations(grad_path, now, start_after + watch_for + 60),
                             held_grad_mints(books),
                             lambda m, at: entry_block_reason(
-                                index.info(m), at, max_graduation_age_s=60, min_creator_sol=10,
+                                index.info(m), at, max_graduation_age_s=60, min_creator_sol=min_creator_sol,
                                 max_creator_launches=1) is None,
                             start_after=start_after, watch_for=watch_for)
                         for mint in targets:
@@ -433,6 +433,7 @@ def main(argv: list[str] | None = None) -> None:
              os.getenv("GRAD_TRIMWALLET_BOOK_PATH", "launch_guard_grad_trimwallet_capital.json"),
              os.getenv("GRAD_TRIMRC_BOOK_PATH", "launch_guard_grad_trimrc_capital.json"),
              os.getenv("GRAD_TRIMRC10_BOOK_PATH", "launch_guard_grad_trimrc10_capital.json"),
+             os.getenv("GRAD_TRIMRCWIDE_BOOK_PATH", "launch_guard_grad_trimrcwide_capital.json"),
              os.getenv("GRAD_TRIMLITE10_BOOK_PATH", "launch_guard_grad_trimlite10_capital.json"),
              os.getenv("GRAD_TRIMWALLET45_BOOK_PATH", "launch_guard_grad_trimwallet45_capital.json"),
              os.getenv("GRAD_FEWHOLDERS_BOOK_PATH", "launch_guard_grad_fewholders_capital.json"),
@@ -443,7 +444,9 @@ def main(argv: list[str] | None = None) -> None:
                    "loaded %d creates", args.db, start_after, watch_for, index.refresh())
     asyncio.run(run(store, ws_url=ws_url, rpc=SolanaRpc(http), index=index,
                     grad_path=os.getenv("GRADUATIONS_PATH", "launch_guard_graduations.jsonl"),
-                    books=books, start_after=start_after, watch_for=watch_for))
+                    books=books, start_after=start_after, watch_for=watch_for,
+                    # 3 since 2026-11-11 for grad-trimrcwide-v1; the other books still need a 10 SOL creator buy
+                    min_creator_sol=_env_float("POOL_TICKS_MIN_CREATOR_SOL", 10.0)))
 
 
 if __name__ == "__main__":
