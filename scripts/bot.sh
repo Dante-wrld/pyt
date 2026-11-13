@@ -36,9 +36,13 @@ PROCS=(
 )
 
 running() { pgrep -f -- "$1\$" >/dev/null 2>&1; }
+# keeps the Mac awake while the bot runs (2026-11-12: one blip on battery put it to sleep for ~23 h; the battery
+# idle-sleep is 1 minute). macOS's own caffeinate: no settings change; stops with `bot.sh stop`.
+CAFF="caffeinate -ims"
 
 case "${1:-status}" in
   start)
+    if running "$CAFF"; then echo "up       caffeinate"; else nohup $CAFF >/dev/null 2>&1 & echo "started  caffeinate"; fi
     for entry in "${PROCS[@]}"; do
       IFS='|' read -r name log args <<<"$entry"
       if running "$args"; then echo "up       $name"; continue; fi
@@ -51,6 +55,7 @@ case "${1:-status}" in
       IFS='|' read -r name log args <<<"$entry"
       pkill -f -- "$args\$" && echo "stopped  $name"
     done
+    pkill -f -- "$CAFF\$" && echo "stopped  caffeinate"
     pkill -f "solana_launch_guard.app --portfolio-display" ;;
   status)
     up=0
@@ -58,6 +63,7 @@ case "${1:-status}" in
       IFS='|' read -r name log args <<<"$entry"
       if running "$args"; then up=$((up+1)); else echo "DOWN     $name"; fi
     done
+    running "$CAFF" || echo "DOWN     caffeinate (the Mac can sleep)"
     echo "$up of ${#PROCS[@]} up (the app opens its own portfolio window, the 21st process)" ;;
   *) echo "usage: $0 start|stop|status"; exit 2 ;;
 esac
