@@ -1185,6 +1185,21 @@ def pool_first_and_now(mint: str, graduated_at: float, now: float, *, db_path: s
     return float(first[0]), float(first[1] or 0), float(last[1])
 
 
+def sol_pool_floor_usd(min_pool_sol: float, usd_floor: float, now: float,
+                       reference: Callable[[float], float | None] | None = None) -> float:
+    """The pool floor in dollars for this moment. With `min_pool_sol` > 0 the floor is set in SOL (the pool's SOL
+    side, so 2 x SOL x price in dollars) and follows SOL's price; 0 keeps the fixed dollar floor `usd_floor`.
+
+    Why (2026-12-06): a whole-curve graduation always opens its pool with about the same SOL, so a dollar floor
+    moves with SOL's price. The $20k floor sat ~16% above an untouched pool in October (median floor-skip $17.3k)
+    and twice it in December ($9.5k after SOL fell ~45%), so the books stopped buying. 85 SOL = $20k at the
+    $117.5 SOL the books ran on. When SOL's price is unknown (recorder just started) the dollar floor is used."""
+    if min_pool_sol <= 0:
+        return usd_floor
+    sol_usd = (reference or usd_per_sol_reference)(now)
+    return 2.0 * min_pool_sol * sol_usd if sol_usd and sol_usd > 0 else usd_floor
+
+
 def pool_recorder_liquidity(mint: str, now: float, *, db_path: str | Path | None = None, max_age: float = 20.0,
                             reference: Callable[[float], float | None] | None = None,
                             default_sol_usd: float | None = None) -> dict[str, Any] | None:
@@ -1961,6 +1976,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.variant == "trimrcwide":  # needs POOL_TICKS_MIN_CREATOR_SOL at or under this, or the recorder has no activity
         min_liquidity = _env_float("GRAD_TRIMRCWIDE_MIN_POOL_USD", 12000.0)
         min_creator_sol = _env_float("GRAD_TRIMRCWIDE_MIN_CREATOR_BUY_SOL", 3.0)
+    # pool floor in SOL, so SOL's price does not move it (sol_pool_floor_usd): GRAD_<VARIANT>_MIN_POOL_SOL, else
+    # GRAD_TAKE_MIN_POOL_SOL; 0 = the dollar floor above
+    min_pool_sol = 0.0 if args.variant == "trimbigpool" else _env_float(
+        f"GRAD_{args.variant.upper()}_MIN_POOL_SOL", _env_float("GRAD_TAKE_MIN_POOL_SOL", 0.0))
+    if min_pool_sol > 0:
+        LOGGER.warning("%s: pool floor %g SOL (2 x SOL x price; the $%g floor applies only while SOL's price is unknown)",
+                       tag, min_pool_sol, min_liquidity)
     max_launches = int(_env_float("GRAD_TAKE_MAX_CREATOR_LAUNCHES", 1))
     grad_path = os.getenv("GRADUATIONS_PATH", DEFAULT_GRADUATIONS_PATH)
     index = CreateIndex(days=_env_float("GRAD_TAKE_CREATOR_DAYS", 3.0))
@@ -2133,7 +2155,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                     book, mint, at, index=index, prices=prices, liquidity_of=pool_lookup,
                     skip_log=skip_log if args.variant != "trimbigpool" else None, now=now, order_usd=order_usd,
                     max_open=max_open, max_liquidity_usd=max_liquidity,
-                    min_liquidity_usd=min_liquidity, max_graduation_age_s=max_grad_age,
+                    min_liquidity_usd=sol_pool_floor_usd(min_pool_sol, min_liquidity, now),
+                    max_graduation_age_s=max_grad_age,
                     min_creator_sol=min_creator_sol, max_creator_launches=max_launches, final=final,
                     agent_id=agent_id, prior_fits=fits.prior(mint, at), max_prior_fits=max_prior_fits,
                     min_pool_ticks=min_pool_ticks, max_pool_ticks=max_pool_ticks,

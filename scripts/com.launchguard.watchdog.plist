@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Launch Guard watchdog: runs scripts/watchdog.sh at login and every 10 minutes.
+     Install:   cp scripts/com.launchguard.watchdog.plist ~/Library/LaunchAgents/ &&
+                launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.launchguard.watchdog.plist
+     Remove:    launchctl bootout gui/$(id -u)/com.launchguard.watchdog &&
+                rm ~/Library/LaunchAgents/com.launchguard.watchdog.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.launchguard.watchdog</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/nyashatsika/pyt/scripts/watchdog.sh</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>600</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- Without this, launchd would kill the bot processes the script starts as soon as the script ends. -->
+  <key>AbandonProcessGroup</key>
+  <true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Users/nyashatsika/pyt/.venv/bin:/Library/Frameworks/Python.framework/Versions/3.13/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PY</key>
+    <string>/Users/nyashatsika/pyt/.venv/bin/python3</string>
+    <!-- Optional phone alerts: uncomment and set a hard-to-guess topic you subscribe to in the ntfy app.
+    <key>WATCHDOG_NTFY_TOPIC</key>
+    <string>launchguard-CHANGE-ME</string> -->
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/Users/nyashatsika/pyt/watchdog_launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/nyashatsika/pyt/watchdog_launchd.log</string>
+</dict>
+</plist>

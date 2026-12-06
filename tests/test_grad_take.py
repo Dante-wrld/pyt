@@ -5,6 +5,8 @@ import json
 import sqlite3
 import time
 
+import pytest
+
 from solana_launch_guard.grad_take_shadow import (
     GRAD_TAKE_AGENT_ID,
     CreateIndex,
@@ -1283,3 +1285,20 @@ def test_rugcheck_risk_reason_skips_the_market_cap_per_holder_warning_and_waits_
     for v in RC_VARIANTS:
         assert v in VARIANTS and v in UNLIMITED_VARIANTS
     assert "trimrcwide" in RC_VARIANTS and VARIANTS["trimrcwide"][0] == "grad-trimrcwide-v1"   # own book, wider entries
+
+
+def test_sol_pool_floor_follows_sols_price():
+    from solana_launch_guard.grad_take_shadow import sol_pool_floor_usd
+    # 85 SOL is the $20k floor at the $117.5 SOL the books ran on
+    assert sol_pool_floor_usd(85, 20000.0, 0.0, reference=lambda now: 117.5) == pytest.approx(19975.0)
+    # at $65 SOL the same 85-SOL pool is worth $11,050
+    assert sol_pool_floor_usd(85, 20000.0, 0.0, reference=lambda now: 65.0) == pytest.approx(11050.0)
+    # 0 keeps the dollar floor; an unknown SOL price falls back to it
+    assert sol_pool_floor_usd(0, 20000.0, 0.0, reference=lambda now: 65.0) == 20000.0
+    assert sol_pool_floor_usd(85, 20000.0, 0.0, reference=lambda now: None) == 20000.0
+
+
+def test_sol_floor_still_separates_untouched_from_grown_pools():
+    from solana_launch_guard.grad_take_shadow import sol_pool_floor_usd
+    floor = sol_pool_floor_usd(85, 20000.0, 0.0, reference=lambda now: 65.0)
+    assert 2 * 74 * 65.0 < floor < 2 * 90 * 65.0   # untouched ~74-SOL pool skipped, one with outside buying bought
