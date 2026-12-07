@@ -34,6 +34,7 @@ PROCS=(
   "xstock_hold|xstock_hold.log|-m solana_launch_guard.xstock_hold_shadow --rule hold"
   "xstock_guard|xstock_guard.log|-m solana_launch_guard.xstock_hold_shadow --rule guard"
   "wallet_watch|wallet_watch.log|-m solana_launch_guard.wallet_watch"
+  "attention_watch|attention_watch.log|-m solana_launch_guard.attention_watch"
 )
 
 running() { pgrep -f -- "$1\$" >/dev/null 2>&1; }
@@ -65,6 +66,6 @@ case "${1:-status}" in
       if running "$args"; then up=$((up+1)); else echo "DOWN     $name"; fi
     done
     running "$CAFF" || echo "DOWN     caffeinate (the Mac can sleep)"
-    echo "$up of ${#PROCS[@]} up (the app opens its own portfolio window, the 22nd process)" ;;
+    echo "$up of ${#PROCS[@]} up (the app opens its own portfolio window, the 23rd process)" ;;
   *) echo "usage: $0 start|stop|status"; exit 2 ;;
 esac
