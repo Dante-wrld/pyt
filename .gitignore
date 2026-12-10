@@ -95,3 +95,6 @@ scripts/young_review/*.pkl
 launch_guard_full_ticks_keep.txt
 launch_guard_xstock_*.json
 launch_guard_xstock_hours.jsonl
+
+# Desk export for outside reviewers (scripts/desk_export.py); regenerate, never commit
+desk_export/
