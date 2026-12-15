@@ -40,6 +40,29 @@ running() { pgrep -f -- "$1\$" >/dev/null 2>&1; }
 # idle-sleep is 1 minute). macOS's own caffeinate: no settings change; stops with `bot.sh stop`.
 CAFF="caffeinate -ims"
 
+# The controls own the shared market-data collectors. Start them first.
+# bash scripts/bot.sh challengers {start|status|stop}
+if [[ "$1" == challengers ]]; then
+  action=${2:-status}
+  case "$action" in start|stop|status) ;; *) echo "usage: $0 challengers {start|status|stop}"; exit 2 ;; esac
+  for entry in "${PROCS[@]}"; do
+    IFS='|' read -r name log args <<<"$entry"
+    case "$name" in grad_*|xstock_*) ;; *) continue ;; esac
+    args="$args --challenger"
+    log="${log%.log}_challenger.log"
+    case "$action" in
+      start)
+        if running "$args"; then echo "up $name challenger"; continue; fi
+        nohup "$PY" $args >> "$log" 2>&1 &
+        echo "started $name challenger"
+        sleep 2 ;;
+      stop) pkill -f -- "$args\$" && echo "stopped $name challenger" ;;
+      status) if running "$args"; then echo "up $name challenger"; else echo "DOWN $name challenger"; fi ;;
+    esac
+  done
+  exit 0
+fi
+
 case "${1:-status}" in
   start)
     if running "$CAFF"; then echo "up       caffeinate"; else nohup $CAFF >/dev/null 2>&1 & echo "started  caffeinate"; fi
