@@ -54,6 +54,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .book_challengers import POOL_WINDOWS, challenger_path, pool_rejection
 from .agent_capital import CapitalBook
 from .agents import AgentRole
 from .copy_lowliq_shadow import impact_pct
@@ -1834,6 +1835,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                         help="take: grad-take-v1; solo: grad-solo-v1 (skips bursts); "
                         "shadow: grad-shadow-v1 (no cash or slot limit, for time-of-day study); "
                         "filter: grad-filter-v1 (the shadow's rules, skipping tokens with few pool updates before the buy)")
+    parser.add_argument("--challenger", action="store_true", help="run the paired pool-confirmation strategy")
     parser.add_argument("--book", default=None)
     parser.add_argument("--interval", type=float, default=_env_float("GRAD_TAKE_INTERVAL_SECONDS", 5.0))
     parser.add_argument("--once", action="store_true")
@@ -1841,7 +1843,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     agent_id, book_class, book_env, default_book = VARIANTS[args.variant]
-    book = book_class(args.book or os.getenv(book_env, default_book))
+    if args.challenger and args.variant not in POOL_WINDOWS:
+        parser.error("--challenger requires an active graduation variant")
+    ledger_path = args.book or os.getenv(book_env, default_book)
+    book = book_class(challenger_path(ledger_path) if args.challenger else ledger_path)
+    report_id = agent_id + "-challenger" if args.challenger else agent_id
     book.initialize(SHADOW_CASH_USD if args.variant in UNLIMITED_VARIANTS else 40)
     if args.status:
         payload = book.load() or {}
@@ -1878,6 +1884,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                      else "launch_guard_grad_trimbigwallet_takes.json" if args.variant == "trimbigwallet"
                      else f"launch_guard_grad_{args.variant}_takes.json" if args.variant in WALLET_VARIANTS
                      else "launch_guard_grad_trimbig_takes.json")
+    if args.challenger:
+        take_map_path = str(challenger_path(take_map_path))
     take_map = load_take_map(take_map_path) if args.variant in ("trimbig", "trimlow", "trimbigwallet") + WALLET_VARIANTS else {}
     wallet_plans: dict[str, tuple[float, str, str]] = {}
 
@@ -1967,7 +1975,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     max_price_gap = _env_float("GRAD_PRICE_CHECK_PCT", 20.0)
     price_check = ((lambda mint, price, now: price_disagreement(mint, price, now, max_pct=max_price_gap))
                    if max_price_gap > 0 else None)
-    skip_log = FloorSkipLog(agent_id)
+    skip_log = FloorSkipLog(report_id)
     LOGGER.warning(
         "%s (paper only): buy %gs after graduation tokens graduating within %gs of "
         "creation whose creator bought >=%g SOL (and launched <=%d tokens in %g days), pool >= $%g, "
@@ -2085,7 +2093,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                                               cost_pct=cost_pct, now=now, agent_id=agent_id,
                                               two_peak=two_peak,
                                               policy_for=policy_for_mint if args.variant in ("trimbig", "trimlow", "trimbigwallet") + WALLET_VARIANTS else None):
-                record_exit(exit_context_path(), agent_id, review)
+                record_exit(exit_context_path(), report_id, review)
                 LOGGER.info("%s SELL %s %s %s", tag, review["mint"][:8], review["state"],
                             review["reasons"][-1])
             if snap_worker is not None:
@@ -2129,6 +2137,15 @@ def main(argv: Sequence[str] | None = None) -> None:
                                       max_creator_launches=max_launches) is None:
                     fits.add(mint, at)
                 final = now - at >= delay + window - args.interval
+                if args.challenger:
+                    seconds = POOL_WINDOWS[args.variant][0]
+                    move = pool_move_since(mint, now - seconds, now, within=2, max_age=3)
+                    rejection = pool_rejection(args.variant, move)
+                    if rejection:
+                        if final or move is not None:
+                            decided.add(mint)
+                            LOGGER.info("%s challenger skipped %s: %s", tag, mint[:8], rejection)
+                        continue
                 outcome, detail = try_entry(
                     book, mint, at, index=index, prices=prices, liquidity_of=pool_lookup,
                     skip_log=skip_log if args.variant != "trimbigpool" else None, now=now, order_usd=order_usd,
@@ -2269,7 +2286,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                                     "big-take wallet holds it: " + big_hit if big_hit
                                     else "normal" if look else "normal (no holder look)")
                     record_graduate_entry(context_path(), detail, graduated_at=at,
-                                          fit_before=fits.prior(mint, at), now=now, agent_id=agent_id,
+                                          fit_before=fits.prior(mint, at), now=now, agent_id=report_id,
                                           snapshot={**now_snap, **entry_runup_fields(mint, at, now),
                                                     **early_fields(early_snaps.get(mint), now_snap),
                                                     **(holder_log_fields(
