@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .book_challengers import challenger_path, stock_entry
 from .momentum_take_shadow import _env_float
 
 LOGGER = logging.getLogger("solana_launch_guard.xstock_hold")
@@ -168,6 +169,7 @@ def main(argv: list[str] | None = None) -> None:
     _load_dotenv()
     parser = argparse.ArgumentParser(prog="xstock-hold", description="paper-only holding books on tokenized stocks")
     parser.add_argument("--rule", choices=sorted(AGENTS), default="hold")
+    parser.add_argument("--challenger", action="store_true", help="require a rising trend at entry")
     parser.add_argument("--status", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -177,7 +179,8 @@ def main(argv: list[str] | None = None) -> None:
     drop = _env_float("XSTOCK_GUARD_DROP_PCT", 20.0)
     rebuy = int(_env_float("XSTOCK_GUARD_REBUY_HOURS", 70))
     every = max(30.0, _env_float("XSTOCK_INTERVAL_SECONDS", 300.0))
-    book = Ledger(os.getenv(f"XSTOCK_{args.rule.upper()}_BOOK_PATH", BOOKS[args.rule]), agent_id, per_stock * len(XSTOCKS))
+    path = os.getenv(f"XSTOCK_{args.rule.upper()}_BOOK_PATH", BOOKS[args.rule])
+    book = Ledger(challenger_path(path) if args.challenger else path, agent_id, per_stock * len(XSTOCKS))
     hours_path = os.getenv("XSTOCK_HOURS_PATH", HOURS_PATH)
     if args.status:
         prices = jupiter_usd_prices(list(XSTOCKS.values()))
@@ -187,7 +190,7 @@ def main(argv: list[str] | None = None) -> None:
                           "held": sorted(p["symbol"] for p in book.agent["positions"].values()),
                           "trades": len(book.agent["completed_trades"])}, indent=2))
         return
-    if args.rule == "guard" and not Path(hours_path).exists():
+    if args.rule == "guard" and not args.challenger and not Path(hours_path).exists():
         LOGGER.warning("xstock: seeded %d hourly prices from Yahoo", seed_hours(hours_path))
     LOGGER.warning("%s (paper only): %s, $%g per stock in %s, %.1f%% round trip%s", agent_id, args.rule, per_stock,
                    ", ".join(XSTOCKS), cost,
@@ -197,14 +200,14 @@ def main(argv: list[str] | None = None) -> None:
         try:
             prices = jupiter_usd_prices(list(XSTOCKS.values()))
             hour = int(time.time() // 3600)
-            if hour != last_hour and args.rule == "guard":       # one price per stock per hour, written by the guard book
+            if hour != last_hour and args.rule == "guard" and not args.challenger:       # one price per stock per hour, written by the guard book
                 with Path(hours_path).open("a") as handle:
                     for sym, mint in XSTOCKS.items():
                         if mint in prices:
                             handle.write(json.dumps({"symbol": sym, "at": time.time(), "price": prices[mint],
                                                      "source": "jupiter"}) + "\n")
                 last_hour = hour
-            hours = load_hours(hours_path) if args.rule == "guard" else {}
+            hours = load_hours(hours_path) if args.rule == "guard" or args.challenger else {}
             changed = False
             for sym, mint in XSTOCKS.items():
                 price = prices.get(mint)
@@ -219,6 +222,8 @@ def main(argv: list[str] | None = None) -> None:
                 else:
                     want = guard_wants_to_hold(pos is not None, price, pos["peak_price"] if pos else None,
                                                [p for _, p in hours.get(sym, [])], drop_pct=drop, rebuy_hours=rebuy)
+                if args.challenger and not pos:
+                    want = stock_entry(args.rule, price, hours.get(sym, []), time.time(), rebuy)
                 amount = book.agent.get("stock_cash_usd", {}).get(mint, per_stock)
                 if want and not pos and book.agent["cash_usd"] >= amount * 0.999:
                     book.agent.get("stock_cash_usd", {}).pop(mint, None)
