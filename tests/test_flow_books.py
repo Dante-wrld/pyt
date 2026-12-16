@@ -5,6 +5,7 @@ import time
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
 from solana_launch_guard.flow_books import RULES, FlowBook, cycle
 from solana_launch_guard.flow_signals import candidates, histories, leaders, themes
@@ -113,6 +114,33 @@ class FlowTests(unittest.TestCase):
         p = self.make_wallets()
         self.assertEqual(leaders(p, self.now + 1), {"focus": 2})
         self.assertFalse(leaders(p, self.now - 1))
+
+    def test_usdc_leaders_and_losses(self):
+        p = self.make_wallets()
+        with sqlite3.connect(p) as db:
+            db.execute("ALTER TABLE wallet_trades ADD COLUMN usdc_delta REAL")
+            db.execute("UPDATE wallet_trades SET usdc_delta=native_sol_delta, native_sol_delta=0")
+            db.commit()
+            self.assertEqual(leaders(p, self.now + 1), {"focus": 2})
+            # A still wins four of five positions, but the loss exceeds all wins.
+            db.execute("UPDATE wallet_trades SET usdc_delta=-20 WHERE signature='A0'")
+            db.commit()
+            self.assertEqual(leaders(p, self.now + 1), {"focus": 1})
+
+    def test_currency_histories_do_not_pool_or_transfer(self):
+        p = self.make_wallets()
+        with sqlite3.connect(p) as db:
+            db.execute("ALTER TABLE wallet_trades ADD COLUMN usdc_delta REAL")
+            # A has four SOL closes and one USDC. B has five SOL and buys with USDC.
+            db.execute("UPDATE wallet_trades SET usdc_delta=native_sol_delta, native_sol_delta=0 "
+                       "WHERE signature IN ('A0','A1','B10')")
+        self.assertFalse(leaders(p, self.now + 1))
+
+    def test_self_exclusion(self):
+        p = self.make_wallets()
+        for key in ("SOLANA_WALLET_ADDRESS", "WALLET_WATCH_ADDRESS", "SMARTMONEY_EXCLUDE_WALLETS"):
+            with self.subTest(key=key), patch.dict("os.environ", {key: " A "}):
+                self.assertEqual(leaders(p, self.now + 1), {"focus": 1})
 
     def test_cli_full_cycle_and_status(self):
         from contextlib import redirect_stdout
