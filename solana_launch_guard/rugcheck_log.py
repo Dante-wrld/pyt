@@ -5,12 +5,13 @@ rugcheck.xyz has a free public API (no key). Its report for a token carries a no
 between wallets (graphInsidersDetected, insiderNetworks with what each still holds), the top holders
 with their owner wallets, the creator's balance and each market's LP lock. The pool's own account is
 the largest holder of a graduate, so this keeps only wallets that are not a market. A report for a token
-a few seconds old can be empty; the lookup retries for a short while. Nothing here touches an order path.
+a few seconds old can be empty; the lookup retries for a short while. The paper RC books use these summaries before entry.
 """
 from __future__ import annotations
 
 import json
 import logging
+import math
 import queue
 import ssl
 import threading
@@ -38,6 +39,12 @@ def summarise(report: dict[str, Any] | None) -> dict[str, Any]:
     """rc_* fields from a RugCheck report; empty when there is no usable report."""
     if not report or report.get("score_normalised") is None:
         return {}
+    risks = report.get("risks")
+    if not isinstance(risks, list) or any(
+        not isinstance(item, dict) or not isinstance(item.get("name"), str)
+        or not item["name"].strip() for item in risks
+    ):
+        return {}
     holders = report.get("topHolders") or []
     markets = {str(m.get("pubkey")) for m in report.get("markets") or [] if m.get("pubkey")}
     supply = 0.0
@@ -56,7 +63,9 @@ def summarise(report: dict[str, Any] | None) -> dict[str, Any]:
     return {
         "rc_score": report.get("score_normalised"),
         "rc_risks": [f"{r.get('name')}:{r.get('level')}" for r in report.get("risks") or []],
-        "rc_rugged": bool(report.get("rugged")),
+        "rc_rugged": report.get("rugged") if isinstance(report.get("rugged"), bool) else None,
+        "rc_holdings_available": bool(holders),
+        "rc_networks_available": isinstance(report.get("insiderNetworks"), list),
         "rc_holders": report.get("totalHolders"),
         "rc_insider_graph": report.get("graphInsidersDetected"),
         "rc_insider_networks": len(networks),
@@ -71,6 +80,40 @@ def summarise(report: dict[str, Any] | None) -> dict[str, Any]:
 def _is_pool(holder: dict[str, Any], markets: set[str]) -> bool:
     """The pool's token account is the one holder with over half the supply on a fresh graduate."""
     return float(holder.get("pct") or 0) > 50 and bool(markets)
+
+
+def pretrade_risk(report: dict[str, Any], now: float) -> dict[str, Any]:
+    """Experimental flags for forward scoring. A flag is not a fraud label."""
+    flags = []
+    missing = []
+    received = report.get("rc_received_at")
+    if not isinstance(received, (float, int)) or not 0 <= now - received <= 90:
+        missing.append("missing or stale RugCheck response")
+    else:
+        if report.get("rc_rugged") is True:
+            flags.append("already marked rugged")
+        elif report.get("rc_rugged") is not False:
+            missing.append("rugged status")
+        for risk in report.get("rc_risks") or []:
+            name, _, level = risk.partition(":")
+            if (level.strip().lower() == "danger"
+                    or name.strip().casefold() == "high market cap per holder"):
+                flags.append(name)
+        for field, available, threshold in (
+            ("rc_insider_pct", "rc_networks_available", 10),
+            ("rc_top1_wallet_pct", "rc_holdings_available", 10),
+        ):
+            value = report.get(field)
+            if (not report.get(available) or not isinstance(value, (float, int))
+                    or not math.isfinite(value) or not 0 <= value <= 100):
+                missing.append(field)
+            elif value >= threshold:
+                flags.append(field)
+    return {
+        "version": 1, "assessed_at": now,
+        "state": "flagged" if flags else "unknown" if missing else "unflagged",
+        "flags": flags, "missing": missing,
+    }
 
 
 class RugCheckWorker:
@@ -104,6 +147,8 @@ class RugCheckWorker:
                 if out:
                     break
                 time.sleep(self._wait)
+            if out:
+                out["rc_received_at"] = time.time()
             self.results[mint] = out
             if len(self.results) > 2000:
                 for old in list(self.results)[:500]:
