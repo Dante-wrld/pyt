@@ -70,6 +70,7 @@ from .hunter_shadow_strategy import ShadowRecoveryPolicy, assess_exit
 from .jupiter_quotes import jupiter_prices
 from .holder_forensics import holder_log_fields, load_known_dumpers
 from .momentum_take_shadow import _env_float
+from .rugcheck_log import pretrade_risk
 
 LOGGER = logging.getLogger("solana_launch_guard.grad_take")
 
@@ -830,7 +831,8 @@ def try_entry(
     except ValueError as exc:
         return "skip", {"reason": str(exc), "quiet": False}
     created = info.get("created_at")
-    return "bought", {"mint": mint, "symbol": position.get("symbol"), "price": price,
+    return "bought", {"mint": mint, "opened_at": position.get("opened_at"),
+                      "symbol": position.get("symbol"), "price": price,
                       "entry_price": entry_price, "liquidity": liquidity,
                       "creator_sol": info.get("creator_sol"),
                       "creator_launches": info.get("creator_launches"),
@@ -1411,11 +1413,15 @@ def rugcheck_risk_reason(report: dict[str, Any] | None, block: tuple[str, ...] =
     'wait: ' (the lookup runs from about +10 s); still none by the last attempt is a skip: the 48 trimlite trades with no
     report rugged 6%."""
     risks = (report or {}).get("rc_risks")
-    if not report or risks is None:
+    if report and report.get("rc_rugged") is True:
+        return "RugCheck already marks this token rugged"
+    if not report or not isinstance(risks, list) or any(
+        not isinstance(risk, str) or not risk.strip() for risk in risks
+    ):
         return "wait: no RugCheck report yet"
     for risk in risks:
         name = str(risk).split(":")[0]
-        if name in block:
+        if name.strip().casefold() in {item.casefold() for item in block}:
             return f"RugCheck flags '{risk}' (score {report.get('rc_score')})"
     return None
 
@@ -2061,7 +2067,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     snap_tries: dict[str, float] = {}
 
-    def rc_gate(mint: str, graduated_at: float) -> str | None:
+    def rc_gate(mint: str, graduated_at: float, report: dict[str, Any]) -> str | None:
         """grad-trimrc*: trimlite's screens, then skip a token RugCheck flags "High market cap per holder"."""
         reason = trim_reason(
             pool_activity(mint, graduated_at), max_buys=_env_float("GRAD_TRIM_MAX_BUYS", 21),
@@ -2072,7 +2078,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         if rugcheck is None:
             return "RugCheck lookups are off (GRAD_RUGCHECK=0)"
         rugcheck.request(mint)
-        return rugcheck_risk_reason(rugcheck.get(mint))
+        return rugcheck_risk_reason(report)
 
     def few_gate(mint: str, graduated_at: float) -> str | None:
         """grad-few* books: trimlite's screens, then (fewlist) trim6's rug-rate wallet list, then the holder count."""
@@ -2188,6 +2194,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                             decided.add(mint)
                             LOGGER.info("%s challenger skipped %s: %s", tag, mint[:8], rejection)
                         continue
+                # Freeze the worker result before the paper fill, including misses.
+                report = dict(rugcheck.get(mint)) if rugcheck is not None else {}
+                prediction = pretrade_risk(report, time.time())
                 outcome, detail = try_entry(
                     book, mint, at, index=index, prices=prices, liquidity_of=pool_lookup,
                     skip_log=skip_log if args.variant != "trimbigpool" else None, now=now, order_usd=order_usd,
@@ -2247,7 +2256,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                                   if args.variant in ("trimdump", "trimquiet", "trimboth", "trimbigpool", "trim6") else
                                   (lambda m, at=at: trimwallet_gate(m, at)) if args.variant in WALLET_VARIANTS else
                                   (lambda m, at=at: few_gate(m, at)) if args.variant in FEW_VARIANTS else
-                                  (lambda m, at=at: rc_gate(m, at)) if args.variant in RC_VARIANTS else None),
+                                  (lambda m, at=at, rc=report: rc_gate(m, at, rc)) if args.variant in RC_VARIANTS else None),
                     require_pool_data=args.variant == "combo",
                     window_label=("between 20 s and 32 s after graduation" if args.variant == "combo"
                                   else "in the 12 s before the buy"),
@@ -2338,7 +2347,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                                                     **({"hf_buy_wallets_pct": (holders.get(mint, key=mint + "@buy") or {}).get(
                                                         "hf_wallets_pct")} if args.variant == "trimcreator"
                                                        and holders is not None else {}),
-                                                    **(rugcheck.get(mint) if rugcheck is not None else {})})
+                                                    **report, "pretrade_risk": prediction,
+                                                    "opened_at": detail.get("opened_at")})
                 elif not detail.get("quiet"):
                     LOGGER.info("%s skipped %s: %s", tag, mint[:8], detail["reason"])
             fits.prune(now)
