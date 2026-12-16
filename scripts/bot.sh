@@ -5,9 +5,7 @@
 #   scripts/bot.sh stop      # stops them all (the books keep their open positions in their ledger files)
 #   scripts/bot.sh status    # which are up
 #
-# The list matches HANDOFF.md "What is running" (21 processes: the app starts its own portfolio-display window).
-# Since 2026-11-11 only trimlite10, trimrc10, trimrcwide, trimwallet, trimwallet45 and the two xstock books trade (trimlite and trimrc retired 11-11, trimorig and trim6 10-23); the few-holders books were retired 2026-10-21;
-# every other book is retired and NOT here.
+# The flow_books process runs six isolated paper accounts.
 cd "$(dirname "$0")/.." || exit 1
 PY=${PY:-python3}
 
@@ -35,6 +33,7 @@ PROCS=(
   "xstock_guard|xstock_guard.log|-m solana_launch_guard.xstock_hold_shadow --rule guard"
   "wallet_watch|wallet_watch.log|-m solana_launch_guard.wallet_watch"
   "attention_watch|attention_watch.log|-m solana_launch_guard.attention_watch"
+  "flow_books|flow_books.log|-m solana_launch_guard.flow_books"
 )
 
 running() { pgrep -f -- "$1\$" >/dev/null 2>&1; }
@@ -89,6 +88,6 @@ case "${1:-status}" in
       if running "$args"; then up=$((up+1)); else echo "DOWN     $name"; fi
     done
     running "$CAFF" || echo "DOWN     caffeinate (the Mac can sleep)"
-    echo "$up of ${#PROCS[@]} up (the app opens its own portfolio window, the 23rd process)" ;;
+    echo "$up of ${#PROCS[@]} up (the app opens its own portfolio window, an additional process)" ;;
   *) echo "usage: $0 start|stop|status"; exit 2 ;;
 esac
