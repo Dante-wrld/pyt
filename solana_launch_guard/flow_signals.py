@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sqlite3
 from collections import defaultdict
 from contextlib import closing
@@ -13,7 +14,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .attention_watch import hot_themes
-from .copyfomo_report import clean_leader_trades, load_trades, per_token
+from .copyfomo_report import _payment, clean_leader_trades, load_trades, per_token
 
 Tick = dict[str, Any]
 
@@ -56,26 +57,31 @@ def histories(path: Path, now: float) -> dict[str, list[Tick]]:
 
 
 def leaders(path: Path, now: float) -> dict[str, int]:
-    """Count distinct watched wallets with profitable prior closed SOL histories."""
+    """Require a profitable track record in the currency of the current buy."""
+    excluded = {os.getenv(key, "").strip() for key in
+                ("SOLANA_WALLET_ADDRESS", "WALLET_WATCH_ADDRESS")}
+    excluded.update(w.strip() for w in os.getenv("SMARTMONEY_EXCLUDE_WALLETS", "").split(","))
     # Only load full histories for wallets with a recent buy.
     since = datetime.fromtimestamp(now - 300, UTC).isoformat()
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         wallets = [w for (w,) in db.execute(
             "SELECT DISTINCT wallet FROM wallet_trades "
             "WHERE side='BUY' AND seen_at >= ? ORDER BY wallet", (since,)
-        ) if w]
+        ) if w and w not in excluded]
     signals: dict[str, set[str]] = defaultdict(set)
     for wallet in wallets:
         trades, _ = clean_leader_trades(
             [t for t in load_trades(path, wallet) if t.seen_at <= now]
         )
         past = per_token([t for t in trades if t.seen_at < now - 300])
-        closed = [p for p in past if p.status == "CLOSED" and p.currency == "SOL"]
-        if len({p.mint for p in closed}) < 5:
-            continue
-        if sum(p.received - p.spent for p in closed) <= 0:
-            continue
-        if sum(p.received > p.spent for p in closed) * 2 <= len(closed):
+        qualified = set()
+        for currency in ("SOL", "USDC"):
+            closed = [p for p in past if p.status == "CLOSED" and p.currency == currency]
+            if (len({p.mint for p in closed}) >= 5
+                    and math.fsum(p.received - p.spent for p in closed) > 0
+                    and sum(p.received > p.spent for p in closed) * 2 > len(closed)):
+                qualified.add(currency)
+        if not qualified:
             continue
         recent = [t for t in trades if t.seen_at >= now - 300]
         sold = {t.mint for t in recent if t.side == "SELL"}
@@ -84,7 +90,9 @@ def leaders(path: Path, now: float) -> dict[str, int]:
             signatures[t.signature].add(t.mint)
         votes = {}
         for t in recent:
-            if (t.side == "BUY" and t.mint not in sold and t.signature
+            payment = _payment(t)
+            if (t.side == "BUY" and payment and payment[0] in qualified
+                    and t.mint not in sold and t.signature
                     and len(signatures[t.signature]) == 1 and t.token_delta > 0):
                 votes.setdefault(t.mint, t.signature)
         for mint, signature in votes.items():
