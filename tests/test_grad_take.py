@@ -1302,3 +1302,16 @@ def test_sol_floor_still_separates_untouched_from_grown_pools():
     from solana_launch_guard.grad_take_shadow import sol_pool_floor_usd
     floor = sol_pool_floor_usd(85, 20000.0, 0.0, reference=lambda now: 65.0)
     assert 2 * 74 * 65.0 < floor < 2 * 90 * 65.0   # untouched ~74-SOL pool skipped, one with outside buying bought
+
+
+def test_jupiter_sol_usd_caches_and_keeps_last_good() -> None:
+    from solana_launch_guard import grad_take_shadow as g
+    g._SOL_USD[:] = [0.0, 0.0]
+    calls = []
+    def fetch(mints):
+        calls.append(mints)
+        return {g.SOL_MINT: 64.0} if len(calls) == 1 else {}
+    assert g.jupiter_sol_usd(1000.0, fetch=fetch) == 64.0
+    assert g.jupiter_sol_usd(1100.0, fetch=fetch) == 64.0 and len(calls) == 1      # cached
+    assert g.jupiter_sol_usd(2000.0, fetch=fetch) == 64.0 and len(calls) == 2      # failed fetch keeps last good
+    g._SOL_USD[:] = [0.0, 0.0]

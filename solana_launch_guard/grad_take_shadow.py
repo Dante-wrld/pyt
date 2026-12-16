@@ -1198,7 +1198,27 @@ def sol_pool_floor_usd(min_pool_sol: float, usd_floor: float, now: float,
     if min_pool_sol <= 0:
         return usd_floor
     sol_usd = (reference or usd_per_sol_reference)(now)
+    if not (sol_usd and sol_usd > 0) and reference is None:
+        # 2026-12-16: on the public RPC the pool recorder saw 5 pools in 4 h, too few for the reference (8), so
+        # after a restart the floor sat at the dollar floor and every ~70 SOL pool ($8.9k) was skipped for 21 h.
+        sol_usd = jupiter_sol_usd(now)
     return 2.0 * min_pool_sol * sol_usd if sol_usd and sol_usd > 0 else usd_floor
+
+
+SOL_MINT = "So11111111111111111111111111111111111111112"
+_SOL_USD: list[float] = [0.0, 0.0]      # [fetched at, Jupiter's USD price of SOL]
+
+
+def jupiter_sol_usd(now: float, *, max_age: float = 300.0,
+                    fetch: Callable[[list[str]], dict[str, float]] | None = None) -> float | None:
+    """Jupiter's USD price of SOL, cached `max_age` s, keeping the last good value on a failed fetch: the stand-in
+    when usd_per_sol_reference has too few recent pools to compare."""
+    if _SOL_USD[1] > 0 and now - _SOL_USD[0] < max_age:
+        return _SOL_USD[1]
+    price = (fetch or jupiter_prices)([SOL_MINT]).get(SOL_MINT)
+    if price and price > 0:
+        _SOL_USD[0], _SOL_USD[1] = now, float(price)
+    return _SOL_USD[1] or None
 
 
 def pool_recorder_liquidity(mint: str, now: float, *, db_path: str | Path | None = None, max_age: float = 20.0,
