@@ -134,6 +134,26 @@ async def _quote(settings, rpc, seller, mint: str, fraction: float, symbol: str 
             "slippage_bps": prepared.quoted_slippage_bps, "route": prepared.router}
 
 
+def _is_rate_limit(exc: Exception) -> bool:
+    text = str(exc)
+    return "429" in text or "Too many requests" in text or "rate limit" in text.lower()
+
+
+async def _quote_retry(settings, rpc, seller, mint: str, fraction: float, symbol: str | None = None, *,
+                       sleep=None, tries: int = 4) -> dict[str, Any]:
+    """_quote, waiting and retrying when Jupiter rate-limits (HTTP 429)."""
+    import asyncio
+    sleep = sleep or asyncio.sleep
+    for attempt in range(tries):
+        try:
+            return await _quote(settings, rpc, seller, mint, fraction, symbol)
+        except Exception as exc:
+            if not _is_rate_limit(exc) or attempt == tries - 1:
+                raise
+            await sleep(3 * 2 ** attempt)
+    raise RuntimeError("unreachable")
+
+
 def _preview(q: dict[str, Any]) -> dict[str, Any]:
     return {k: (round(v, 6) if isinstance(v, float) else v) for k, v in q.items()
             if k not in ("intent", "prepared", "balance")}
@@ -211,6 +231,7 @@ async def force_sell_batch(
     settings, store, *, min_usd: float = 1.0, max_impact_pct: float = 15.0, max_slippage_bps: int = 1500,
     max_drift_pct: float = 10.0, rpc=None, seller=None, confirm: Callable[[str, str], bool] | None = None,
     journal_path: str = JOURNAL, print_fn: Callable[[str], None] = print, exclude: set[str] | None = None,
+    include_unpriced: bool = False, pause: float = 1.2, sleep=None,
 ) -> dict[str, Any]:
     """Quote every owned token, show one table, ask once, then sell them one by one.
 
@@ -228,17 +249,31 @@ async def force_sell_batch(
         raise ValueError("SOLANA_WALLET_ADDRESS and JUPITER_API_KEY are required")
     rpc = rpc or SolanaRpc(settings.solana_rpc_http_url)
     seller = seller or _make_seller(settings, max_impact_pct, max_slippage_bps)
+    import asyncio
+    sleep = sleep or asyncio.sleep
     exclude = set(exclude or ())
     names = latest_wallet_values()
     plan, skipped = [], []
-    for item in await rpc.token_holdings(settings.solana_wallet_address):
-        if item.raw_amount <= 0 or item.mint == USDC_MINT or item.mint in exclude:
+    holdings = [i for i in await rpc.token_holdings(settings.solana_wallet_address)
+                if i.raw_amount > 0 and i.mint != USDC_MINT and i.mint not in exclude]
+    for n, item in enumerate(holdings):
+        seen = names.get(item.mint, {})
+        symbol = seen.get("symbol") or item.mint[:6]
+        value = seen.get("value_usd")
+        # The wallet tracker prices every token it can; one it never priced is almost always dust or dead, and
+        # quoting ~70 of those trips Jupiter's rate limit. Skip them unless asked (--force-sell-include-unpriced).
+        if value is None and not include_unpriced:
+            skipped.append({"symbol": symbol, "mint": item.mint, "reason": "never priced by the wallet tracker"})
             continue
-        symbol = names.get(item.mint, {}).get("symbol") or item.mint[:6]
+        if value is not None and value < min_usd * 0.5:
+            skipped.append({"symbol": symbol, "mint": item.mint, "reason": f"last seen at ${value:.2f}"})
+            continue
+        if n:
+            await sleep(pause)
         try:
-            q = await _quote(settings, rpc, seller, item.mint, 1.0, symbol)
+            q = await _quote_retry(settings, rpc, seller, item.mint, 1.0, symbol, sleep=sleep)
         except Exception as exc:  # no route, impact too high, simulation failed: leave it alone
-            skipped.append({"symbol": symbol, "mint": item.mint, "reason": str(exc)[:120]})
+            skipped.append({"symbol": symbol, "mint": item.mint, "reason": str(exc)[:160]})
             continue
         if q["minimum_usdc"] < min_usd:
             skipped.append({"symbol": symbol, "mint": item.mint,
@@ -261,8 +296,9 @@ async def force_sell_batch(
         return {"status": "CANCELLED", "broadcast": False, "planned": [_preview(q) for q in plan]}
     results = []
     for shown in plan:
+        await sleep(pause)
         try:
-            fresh = await _quote(settings, rpc, seller, shown["mint"], 1.0, shown["symbol"])
+            fresh = await _quote_retry(settings, rpc, seller, shown["mint"], 1.0, shown["symbol"], sleep=sleep)
         except Exception as exc:
             results.append({"symbol": shown["symbol"], "status": "SKIPPED", "reason": f"requote failed: {exc}"[:140]})
             continue

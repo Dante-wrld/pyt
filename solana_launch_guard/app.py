@@ -727,6 +727,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--force-sell-min-usd", type=float, default=1.0,
                         help="with --force-sell-all, leave tokens worth less than this alone (default 1)")
+    parser.add_argument("--force-sell-include-unpriced", action="store_true",
+                        help="with --force-sell-all, also quote tokens the wallet tracker never priced (slow)")
     parser.add_argument("--force-sell-exclude", metavar="MINT", action="append", default=[],
                         help="with --force-sell-all, never sell this mint (repeat for more)")
     parser.add_argument("--force-sell-fraction", type=float, default=1.0,
@@ -1754,6 +1756,7 @@ def main() -> None:
                 max_impact_pct=args.force_sell_max_impact,
                 max_slippage_bps=args.force_sell_max_slippage_bps,
                 exclude=set(args.force_sell_exclude),
+                include_unpriced=args.force_sell_include_unpriced,
             ))
             print(json.dumps(result, indent=2))
         elif args.force_sell_mint:

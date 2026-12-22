@@ -149,8 +149,12 @@ A, B, C, D = ("A" * 43 + "1", "B" * 43 + "1", "C" * 43 + "1", "D" * 43 + "1")
 
 def batch(seller, holdings, tmp_path, confirm=lambda p, e: True, **kw):
     store = Store()
+    async def nosleep(_):
+        return None
+    kw.setdefault("include_unpriced", True)
     out = asyncio.run(fs.force_sell_batch(SETTINGS, store, rpc=MultiRpc(holdings), seller=seller, confirm=confirm,
-                                          journal_path=str(tmp_path / "b.jsonl"), print_fn=lambda s: None, **kw))
+                                          journal_path=str(tmp_path / "b.jsonl"), print_fn=lambda s: None,
+                                          sleep=nosleep, **kw))
     return out, store
 
 
@@ -181,3 +185,22 @@ def test_batch_stops_on_unknown_outcome(tmp_path):
     seller.fail = True
     out, store = batch(seller, {A: 1, B: 1}, tmp_path)
     assert seller.executed == 1 and out["results"][-1]["status"] == "REVIEW_REQUIRED" and len(out["results"]) == 1
+
+
+def test_batch_retries_rate_limits_and_skips_never_priced(tmp_path, monkeypatch):
+    class Limited(PriceSeller):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.hits = 0
+
+        async def preflight(self, intent, rpc):
+            self.hits += 1
+            if self.hits <= 2:
+                raise ValueError("Jupiter request was rejected (HTTP 429, code 429): Too many requests")
+            return await super().preflight(intent, rpc)
+
+    seller = Limited({A: 5_000_000, B: 3_000_000})
+    monkeypatch.setattr(fs, "latest_wallet_values", lambda: {A: {"symbol": "AAA", "value_usd": 5.0}})
+    out, _ = batch(seller, {A: 1, B: 1}, tmp_path, include_unpriced=False)
+    assert out["sold"] == 1 and out["results"][0]["symbol"] == "AAA"
+    assert [x["reason"] for x in out["left_alone"]] == ["never priced by the wallet tracker"]
