@@ -712,6 +712,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="simulate either the configured partial sale or the entire owned balance",
     )
     parser.add_argument(
+        "--force-sell-list", action="store_true",
+        help="list owned tokens and their last-seen value (for --force-sell-mint)",
+    )
+    parser.add_argument(
+        "--force-sell-mint", metavar="MINT",
+        help="sell an owned token for USDC now: quotes, simulates, shows the result, then asks you to type a "
+             "confirmation in the terminal",
+    )
+    parser.add_argument(
+        "--force-sell-all", action="store_true",
+        help="quote every owned token worth at least --force-sell-min-usd, show one table, ask you once in the "
+             "terminal, then sell them one by one for USDC",
+    )
+    parser.add_argument("--force-sell-min-usd", type=float, default=1.0,
+                        help="with --force-sell-all, leave tokens worth less than this alone (default 1)")
+    parser.add_argument("--force-sell-include-unpriced", action="store_true",
+                        help="with --force-sell-all, also quote tokens the wallet tracker never priced (slow)")
+    parser.add_argument("--force-sell-exclude", metavar="MINT", action="append", default=[],
+                        help="with --force-sell-all, never sell this mint (repeat for more)")
+    parser.add_argument("--force-sell-fraction", type=float, default=1.0,
+                        help="share of the balance to sell with --force-sell-mint (default 1 = all)")
+    parser.add_argument("--force-sell-max-impact", type=float, default=15.0,
+                        help="refuse if Jupiter's price impact is above this percent (default 15, max 50)")
+    parser.add_argument("--force-sell-max-slippage-bps", type=int, default=1500,
+                        help="refuse if the quoted slippage is above this (default 1500, max 5000)")
+    parser.add_argument(
         "--execute-owned-sell-mint",
         metavar="MINT",
         help="one-time guarded live full exit of a named owned Solana mint",
@@ -1717,6 +1743,29 @@ def main() -> None:
                 "OWNED-TOKEN AUTO-SELL PREFLIGHT PASSED — "
                 "NO TRANSACTION BROADCAST"
             )
+            print(json.dumps(result, indent=2))
+        elif args.force_sell_list:
+            from .force_sell import list_holdings
+            from .wallet import SolanaRpc
+            print(json.dumps(asyncio.run(list_holdings(settings, SolanaRpc(settings.solana_rpc_http_url))),
+                             indent=2))
+        elif args.force_sell_all:
+            from .force_sell import force_sell_batch
+            result = asyncio.run(force_sell_batch(
+                settings, store, min_usd=args.force_sell_min_usd,
+                max_impact_pct=args.force_sell_max_impact,
+                max_slippage_bps=args.force_sell_max_slippage_bps,
+                exclude=set(args.force_sell_exclude),
+                include_unpriced=args.force_sell_include_unpriced,
+            ))
+            print(json.dumps(result, indent=2))
+        elif args.force_sell_mint:
+            from .force_sell import force_sell
+            result = asyncio.run(force_sell(
+                settings, store, args.force_sell_mint, fraction=args.force_sell_fraction,
+                max_impact_pct=args.force_sell_max_impact,
+                max_slippage_bps=args.force_sell_max_slippage_bps,
+            ))
             print(json.dumps(result, indent=2))
         elif args.execute_owned_sell_mint:
             result = asyncio.run(execute_owned_sell_once(
