@@ -720,6 +720,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="sell an owned token for USDC now: quotes, simulates, shows the result, then asks you to type a "
              "confirmation in the terminal",
     )
+    parser.add_argument(
+        "--force-sell-all", action="store_true",
+        help="quote every owned token worth at least --force-sell-min-usd, show one table, ask you once in the "
+             "terminal, then sell them one by one for USDC",
+    )
+    parser.add_argument("--force-sell-min-usd", type=float, default=1.0,
+                        help="with --force-sell-all, leave tokens worth less than this alone (default 1)")
+    parser.add_argument("--force-sell-exclude", metavar="MINT", action="append", default=[],
+                        help="with --force-sell-all, never sell this mint (repeat for more)")
     parser.add_argument("--force-sell-fraction", type=float, default=1.0,
                         help="share of the balance to sell with --force-sell-mint (default 1 = all)")
     parser.add_argument("--force-sell-max-impact", type=float, default=15.0,
@@ -1738,6 +1747,15 @@ def main() -> None:
             from .wallet import SolanaRpc
             print(json.dumps(asyncio.run(list_holdings(settings, SolanaRpc(settings.solana_rpc_http_url))),
                              indent=2))
+        elif args.force_sell_all:
+            from .force_sell import force_sell_batch
+            result = asyncio.run(force_sell_batch(
+                settings, store, min_usd=args.force_sell_min_usd,
+                max_impact_pct=args.force_sell_max_impact,
+                max_slippage_bps=args.force_sell_max_slippage_bps,
+                exclude=set(args.force_sell_exclude),
+            ))
+            print(json.dumps(result, indent=2))
         elif args.force_sell_mint:
             from .force_sell import force_sell
             result = asyncio.run(force_sell(

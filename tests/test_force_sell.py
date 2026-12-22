@@ -116,3 +116,68 @@ def test_confirmation_needs_a_real_terminal_and_the_exact_phrase():
     tty = io.StringIO("yes\n")
     tty.isatty = lambda: True
     assert not fs.interactive_confirm("? ", "SELL abc", stdin=tty, stdout=io.StringIO())
+
+
+class MultiRpc:
+    def __init__(self, holdings):
+        self.holdings = holdings      # {mint: raw}
+
+    async def token_holdings(self, wallet):
+        return [SimpleNamespace(mint=m, raw_amount=r, decimals=6) for m, r in self.holdings.items()]
+
+
+class PriceSeller(Seller):
+    """Per-mint USDC output; `later` changes outputs after the first quote round."""
+    def __init__(self, outs, later=None, broken=()):
+        super().__init__()
+        self.outs, self.later, self.broken, self.quotes = outs, later or {}, set(broken), {}
+
+    async def preflight(self, intent, rpc):
+        if intent.mint in self.broken:
+            raise ValueError("no route")
+        n = self.quotes[intent.mint] = self.quotes.get(intent.mint, 0) + 1
+        self.out_raw = (self.later if n > 1 and intent.mint in self.later else self.outs)[intent.mint]
+        return await super().preflight(intent, rpc)
+
+    async def execute(self, prepared):
+        self.out_raw = prepared.expected_output_raw
+        return await super().execute(prepared)
+
+
+A, B, C, D = ("A" * 43 + "1", "B" * 43 + "1", "C" * 43 + "1", "D" * 43 + "1")
+
+
+def batch(seller, holdings, tmp_path, confirm=lambda p, e: True, **kw):
+    store = Store()
+    out = asyncio.run(fs.force_sell_batch(SETTINGS, store, rpc=MultiRpc(holdings), seller=seller, confirm=confirm,
+                                          journal_path=str(tmp_path / "b.jsonl"), print_fn=lambda s: None, **kw))
+    return out, store
+
+
+def test_batch_sells_worthwhile_skips_dust_broken_and_excluded(tmp_path):
+    seller = PriceSeller({A: 5_000_000, B: 300_000, C: 2_000_000, D: 9_000_000}, broken={C})
+    out, store = batch(seller, {A: 1, B: 1, C: 1, D: 1}, tmp_path, exclude={D})
+    assert out["sold"] == 1 and seller.executed == 1
+    left = {x["mint"]: x["reason"] for x in out["left_alone"]}
+    assert set(left) == {B, C} and "under $1" in left[B]
+
+
+def test_batch_needs_exact_phrase_and_sends_nothing_on_cancel(tmp_path):
+    seen = {}
+    seller = PriceSeller({A: 5_000_000, B: 3_000_000})
+    out, _ = batch(seller, {A: 1, B: 1}, tmp_path, confirm=lambda p, e: seen.setdefault("e", e) and False)
+    assert seen["e"] == "SELL ALL 2" and out["status"] == "CANCELLED" and seller.executed == 0
+
+
+def test_batch_skips_a_coin_whose_price_fell_since_the_preview(tmp_path):
+    seller = PriceSeller({A: 5_000_000, B: 3_000_000}, later={B: 2_000_000})
+    out, _ = batch(seller, {A: 1, B: 1}, tmp_path)
+    status = {r["symbol"]: r["status"] for r in out["results"]}
+    assert out["sold"] == 1 and list(status.values()).count("SKIPPED") == 1
+
+
+def test_batch_stops_on_unknown_outcome(tmp_path):
+    seller = PriceSeller({A: 5_000_000, B: 3_000_000})
+    seller.fail = True
+    out, store = batch(seller, {A: 1, B: 1}, tmp_path)
+    assert seller.executed == 1 and out["results"][-1]["status"] == "REVIEW_REQUIRED" and len(out["results"]) == 1
